@@ -1,0 +1,174 @@
+.dsh-ui {
+    --dsh-bar-title: 17px;
+    --dsh-body: 17px;
+    --dsh-touch-target: 44px;
+    --dsh-action-row: 48px;
+    --dsh-page-space: 16px;
+}
+
+.dsh-toolbar {
+    min-height: var(--dsh-touch-target, 44px);
+    background: var(--dsh-toolbar-bg, transparent);
+    color: var(--dsh-toolbar-fg, inherit);
+}
+
+.dsh-toolbar-dark {
+    --dsh-toolbar-bg: #121212;
+    --dsh-toolbar-fg: #f3f3f3;
+}
+
+.dsh-console, .dsh-console notebook > stack {
+    background-color: #0a0a0a;
+}
+
+.dsh-console notebook > header,
+.dsh-console searchbar > revealer > box {
+    color: #f3f3f3;
+    background: #121212;
+    border-color: #343434;
+}
+
+.dsh-console notebook > header tab {
+    min-height: 32px;
+    min-width: 40px;
+    color: #d5d5d5;
+    background: transparent;
+}
+
+.dsh-console notebook > header tab:checked {
+    color: white;
+    background: #292929;
+}
+
+.dsh-toolbar .title {
+    font-size: var(--dsh-bar-title, 17px);
+    font-weight: 600;
+}
+
+.dsh-toolbar button,
+.dsh-ui .dsh-primary,
+.dsh-ui .dsh-tabs button {
+    min-width: var(--dsh-touch-target, 44px);
+    min-height: var(--dsh-touch-target, 44px);
+}
+
+.dsh-floating-tabs {
+    padding: 4px;
+    border: 1px solid alpha(currentColor, 0.15);
+    border-radius: 999px;
+    background: linear-gradient(to bottom, alpha(var(--window-bg-color), 0.98),
+                                           alpha(var(--window-bg-color), 0.88));
+    box-shadow: 0 3px 12px alpha(black, 0.18);
+}
+
+.dsh-floating-tabs button {
+    min-width: 58px;
+    min-height: 68px;
+    padding: 0 7px;
+    border-radius: 999px;
+    color: var(--window-fg-color);
+    background: transparent;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.dsh-floating-tabs button image {
+    -gtk-icon-size: 22px;
+}
+
+.dsh-floating-tabs button:checked {
+    background-color: alpha(var(--accent-color), 0.16);
+    color: var(--accent-color);
+}
+
+/* A native popup covers the embedded browser window. Keep its allocation
+   to the opaque panel so X11 can clip the page once for the whole popup. */
+popover.dsh-native-popup,
+popover.dsh-native-popup > contents {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+.dsh-picker-footer {
+    padding: 10px 16px 0;
+    border-top: 1px solid alpha(currentColor, 0.12);
+    background: var(--window-bg-color);
+}
+
+.dsh-picker-footer button, .dsh-picker-footer entry {
+    min-height: 54px;
+}
+
+.dsh-picker-list row {
+    min-height: 54px;
+}
+
+.dsh-picker-marker {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.dsh-ui .dsh-primary,
+.dsh-ui .dsh-checkbox,
+.dsh-ui .dsh-search,
+.dsh-ui .dsh-list label,
+.dsh-ui .dsh-form .title {
+    font-size: var(--dsh-body);
+}
+
+.dsh-ui .dsh-list row,
+.dsh-ui .dsh-form row {
+    min-height: var(--dsh-action-row);
+}
+
+.dsh-ui .dsh-list row {
+    padding: 0 var(--dsh-page-space);
+}
+
+.dsh-ui .dsh-list row:not(:last-child) {
+    border-bottom: 1px solid alpha(currentColor, 0.12);
+}
+
+.dsh-ui .dsh-checkbox,
+.dsh-ui .dsh-search,
+.dsh-ui .dsh-segmented,
+.dsh-ui .dsh-slider {
+    min-height: var(--dsh-touch-target);
+}
+
+.dsh-ui .dsh-checkbox check {
+    min-width: 20px;
+    min-height: 20px;
+}
+
+.dsh-anchored-popup {
+    background: var(--popover-bg-color, var(--window-bg-color));
+    color: var(--popover-fg-color, var(--window-fg-color));
+    border: 1px solid alpha(currentColor, 0.14);
+    border-radius: 14px;
+    box-shadow: 0 5px 18px alpha(black, 0.18);
+    padding: 3px;
+}
+
+popover.dsh-native-popup .dsh-anchored-popup {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.dsh-anchored-popup listview {
+    background: transparent;
+}
+
+.dsh-anchored-popup row {
+    min-height: 44px;
+    padding: 0 8px;
+    border-radius: 9px;
+}
+
+.dsh-dropdown {
+    min-height: 44px;
+    min-width: 128px;
+}

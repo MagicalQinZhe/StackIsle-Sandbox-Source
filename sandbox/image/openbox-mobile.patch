@@ -1,0 +1,112 @@
+--- a/openbox/client.c
++++ b/openbox/client.c
+@@ -1890,6 +1890,11 @@
+         }
+     }
+ 
++    /* Mobile windows have no interactive geometry or iconification actions. */
++    self->functions &= ~(OB_CLIENT_FUNC_MOVE | OB_CLIENT_FUNC_RESIZE |
++                         OB_CLIENT_FUNC_MAXIMIZE | OB_CLIENT_FUNC_ICONIFY |
++                         OB_CLIENT_FUNC_SHADE);
++
+     if (!(self->functions & OB_CLIENT_FUNC_SHADE))
+         self->decorations &= ~OB_FRAME_DECOR_SHADE;
+     if (!(self->functions & OB_CLIENT_FUNC_ICONIFY))
+@@ -1904,6 +1909,11 @@
+         self->functions &= ~OB_CLIENT_FUNC_MAXIMIZE;
+         self->decorations &= ~OB_FRAME_DECOR_MAXIMIZE;
+     }
++}
++
++static gboolean client_mobile_application(ObClient *self)
++{
++    return self->type == OB_CLIENT_TYPE_NORMAL && !client_has_parent(self);
+ }
+ 
+ /*! Set up decor for a client based on its undecorated state. */
+@@ -1968,7 +1978,8 @@
+         actions[num++] = OBT_PROP_ATOM(NET_WM_ACTION_MINIMIZE);
+     if (self->functions & OB_CLIENT_FUNC_RESIZE)
+         actions[num++] = OBT_PROP_ATOM(NET_WM_ACTION_RESIZE);
+-    if (self->functions & OB_CLIENT_FUNC_FULLSCREEN)
++    if ((self->functions & OB_CLIENT_FUNC_FULLSCREEN) &&
++        !client_mobile_application(self))
+         actions[num++] = OBT_PROP_ATOM(NET_WM_ACTION_FULLSCREEN);
+     if (self->functions & OB_CLIENT_FUNC_MAXIMIZE) {
+         actions[num++] = OBT_PROP_ATOM(NET_WM_ACTION_MAXIMIZE_HORZ);
+@@ -2842,7 +2853,7 @@
+ {
+     /* save the states that we are going to apply */
+     gboolean iconic = self->iconic;
+-    gboolean fullscreen = self->fullscreen;
++    gboolean fullscreen = self->fullscreen || client_mobile_application(self);
+     gboolean undecorated = self->undecorated;
+     gboolean shaded = self->shaded;
+     gboolean demands_attention = self->demands_attention;
+@@ -3015,6 +3026,15 @@
+         *w = a->width;
+         *h = a->height;
+ 
++        /* Fixed-size hints from a desktop application cannot shrink the
++           mobile viewport. Its own content can letterbox if necessary. */
++        if (client_mobile_application(self)) {
++            frame_frame_gravity(self->frame, x, y);
++            *logicalw = *w;
++            *logicalh = *h;
++            return;
++        }
++
+         user = FALSE; /* ignore if the client can't be moved/resized when it
+                          is fullscreening */
+     } else if (self->max_horz || self->max_vert) {
+@@ -3324,6 +3344,9 @@
+ void client_fullscreen(ObClient *self, gboolean fs)
+ {
+     gint x, y, w, h;
++
++    if (client_mobile_application(self) && !fs)
++        return;
+ 
+     if (!(self->functions & OB_CLIENT_FUNC_FULLSCREEN) || /* can't */
+         self->fullscreen == fs) return;                   /* already done */
+
+Backport of Openbox d41128e5a1002af41c976c8860f8299cfcd3cd72, also free the entire copied list.
+Bug-Debian: https://bugs.debian.org/1033385
+X-Git-Url: http://git.openbox.org/?p=mikachu%2Fopenbox.git;a=blobdiff_plain;f=openbox%2Fclient.c;h=b8264587c168c50763181011e106a4a81ea73144;hp=7168b24078b7d9da330857489301cd8f44522670;hb=d41128e5a1002af41c976c8860f8299cfcd3cd72;hpb=8c5099bd06f37bc84d979e2aacc637ea5779ab09
+
+diff --git a/openbox/client.c b/openbox/client.c
+index 7168b24..b826458 100644
+--- a/openbox/client.c
++++ b/openbox/client.c
+@@ -2742,9 +2742,12 @@ static void client_calc_layer_internal(ObClient *self)
+ void client_calc_layer(ObClient *self)
+ {
+     GList *it;
++    /* the client_calc_layer_internal calls below modify stacking_list,
++       so we have to make a copy to iterate over */
++    GList *list = g_list_copy(stacking_list);
+ 
+     /* skip over stuff above fullscreen layer */
+-    for (it = stacking_list; it; it = g_list_next(it))
++    for (it = list; it; it = g_list_next(it))
+         if (window_layer(it->data) <= OB_STACKING_LAYER_FULLSCREEN) break;
+ 
+     /* find the windows in the fullscreen layer, and mark them not-visited */
+@@ -2757,7 +2760,7 @@ void client_calc_layer(ObClient *self)
+     client_calc_layer_internal(self);
+ 
+     /* skip over stuff above fullscreen layer */
+-    for (it = stacking_list; it; it = g_list_next(it))
++    for (it = list; it; it = g_list_next(it))
+         if (window_layer(it->data) <= OB_STACKING_LAYER_FULLSCREEN) break;
+ 
+     /* now recalc any windows in the fullscreen layer which have not
+@@ -2768,6 +2771,8 @@ void client_calc_layer(ObClient *self)
+                  !WINDOW_AS_CLIENT(it->data)->visited)
+             client_calc_layer_internal(it->data);
+     }
++
++    g_list_free(list);
+ }
+ 
+ gboolean client_should_show(ObClient *self)

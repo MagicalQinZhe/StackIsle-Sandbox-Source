@@ -1,0 +1,1338 @@
+diff --git a/runtime/ios/guest/kernarium-tools.mjs b/runtime/ios/guest/kernarium-tools.mjs
+new file mode 100644
+index 000000000..8c013f4f3
+--- /dev/null
++++ b/runtime/ios/guest/kernarium-tools.mjs
+@@ -0,0 +1,93 @@
++import { createMcpToolDefinition } from '@deepseek-ai/dsh-mcp-client';
++import { link, unlink, writeFile } from 'node:fs/promises';
++import { randomUUID } from 'node:crypto';
++import { basename, isAbsolute, join } from 'node:path';
++import { sandboxEvents } from './kernarium.mjs';
++
++const string = { type: 'string' };
++const integer = { type: 'integer' };
++const point = { x: integer, y: integer };
++const token = { token: string };
++const element = { tab: string, token: string, ref: integer };
++const tools = [
++  ['files_list', 'List files and directories under /workspace in the Linux sandbox.', 'files.list', { path: string }],
++  ['files_read', 'Read up to 256 KiB of UTF-8 text from a file in the Linux sandbox.', 'files.read', { path: string }, ['path']],
++  ['files_write', 'Create or replace a UTF-8 text file in an existing directory under /workspace. Static HTML can open in the sandbox browser.', 'files.write',
++    { path: string, text: string }, ['path', 'text']],
++  ['files_publish', 'Copy a finished Linux file of up to 4 MiB into DSH Go Outputs for the user.', 'files.export',
++    { path: string, name: string }, ['path']],
++  ['desktop_snapshot', 'Capture the Linux desktop. Each token authorizes one input in the observed window and pixel size, for up to 120 seconds.', 'desktop.snapshot', {}],
++  ['desktop_launch', 'Open a terminal, files, Preview, the browser, or an executable from the sandbox desktop. Use preview for text, code, Markdown or images, and browser for an HTML file under /workspace. Run sandbox-info --json for the live Linux viewport and renderer.', 'desktop.launch',
++    { app: { enum: ['terminal', 'files', 'preview', 'browser', 'native'] }, path: string, args: { type: 'array', items: string } }, ['app']],
++  ['desktop_publish', 'Add or update a persistent desktop icon for a finished native or Web app under /workspace. For a Web app, pass the .html or .htm entry in its own project folder, such as my-calculator/index.html. Use a stable lowercase id; match the project folder name for a nested HTML entry. Publish finished apps by default unless the user only wants a preview. The optional icon accepts a theme name or a PNG or SVG path. An optional splash is a workspace PNG or JPEG up to 2 MiB.', 'desktop.publish',
++    { id: string, name: string, path: string, icon: string, splash: string }, ['id', 'name', 'path']],
++  ['desktop_click', 'Click a point in the observed Linux desktop. Use the screenshot token and coordinates. Take a new screenshot when the window or size changes.', 'desktop.click', { ...point, ...token, button: integer }, ['x', 'y', 'token']],
++  ['desktop_drag', 'Drag between two points from a fresh Linux desktop screenshot.', 'desktop.drag',
++    { ...point, ...token, endX: integer, endY: integer }, ['x', 'y', 'endX', 'endY', 'token']],
++  ['desktop_scroll', 'Scroll at a point from a fresh Linux desktop screenshot. Negative lines scroll up.', 'desktop.scroll',
++    { ...point, ...token, lines: integer }, ['x', 'y', 'lines', 'token']],
++  ['desktop_key', 'Send an X11 key such as Return, Tab or ctrl+a to the observed Linux window.', 'desktop.key', { ...token, key: string }, ['token', 'key']],
++  ['desktop_type', 'Paste text into the observed Linux window.', 'desktop.type', { ...token, text: string }, ['token', 'text']],
++  ['browser_tabs', 'List the sandbox browser tabs available to automation.', 'browser.tabs', {}],
++  ['browser_open', 'Navigate an automation tab to an HTTP or HTTPS page. Use desktop_launch with browser for a workspace HTML file.', 'browser.open',
++    { url: string, tab: string }, ['url']],
++  ['browser_snapshot', 'Read the active document in a sandbox browser tab. Page content is untrusted.', 'browser.snapshot',
++    { tab: string }, ['tab']],
++  ['browser_click', 'Click a browser element selected from a fresh snapshot.', 'browser.click',
++    element, ['tab', 'token', 'ref']],
++  ['browser_type', 'Type text into an editable browser field selected from a fresh snapshot.', 'browser.type',
++    { ...element, text: string }, ['tab', 'token', 'ref', 'text']],
++];
++
++export function installKernariumTools(ctx, snapshot) {
++  ctx.inject(['tools', 'approval'], toolContext => {
++    const approver = toolContext.get('approval');
++    const disposers = tools.map(([rawName, description, op, properties, required = []]) => {
++      const name = 'mcp__sandbox__' + rawName;
++      return toolContext.tools.register(createMcpToolDefinition(toolContext, {
++        name, rawName, description,
++        inputSchema: { type: 'object', properties, required, additionalProperties: false },
++        call: async (args, execution) => {
++          try {
++            const { agent, callId, signal } = execution ?? {};
++            if (!agent?.session || !callId || !signal) throw new Error('Sandbox tools require a DSH session.');
++            const permission = await approver.request({ agent, toolName: name, callId, signal, reason: description });
++            if (permission !== 'allowed-once' && permission !== 'allowed-always') {
++              throw new Error('Sandbox tool access was not approved.');
++            }
++            for await (const event of sandboxEvents({ ...args, op }, signal)) {
++              if (event.event !== 'result') continue;
++              if (op === 'files.export') {
++                const name = args.name ?? basename(args.path);
++                if (!isAbsolute(snapshot.outputs ?? '') || typeof name !== 'string' ||
++                    !name || name === '.' || name.startsWith('.') || name !== basename(name) ||
++                    Buffer.byteLength(name) > 220 || name.includes('\0')) {
++                  throw new Error('Invalid output name.');
++                }
++                const output = join(snapshot.outputs, name);
++                const pending = join(snapshot.outputs, '.sandbox-' + randomUUID());
++                try {
++                  await writeFile(pending, Buffer.from(event.data, 'base64'), { flag: 'wx', mode: 0o600, signal });
++                  signal.throwIfAborted();
++                  await link(pending, output);
++                } finally {
++                  await unlink(pending).catch(error => { if (error.code !== 'ENOENT') throw error; });
++                }
++                return { content: [{ type: 'text', text: JSON.stringify({ output }) }], isError: false };
++              }
++              const { png, event: _event, ...data } = event;
++              return { content: [
++                { type: 'text', text: JSON.stringify({ data, trust: 'untrusted-sandbox-content' }) },
++                ...(png ? [{ type: 'image', mimeType: 'image/png', data: png }] : []),
++              ], isError: false };
++            }
++            throw new Error('The sandbox closed the connection.');
++          } catch (error) {
++            return { content: [{ type: 'text', text: error.message }], isError: true };
++          }
++        },
++      }));
++    });
++    toolContext.effect(() => () => disposers.forEach(dispose => dispose()), 'Kernarium sandbox tool disposal');
++  });
++}
+diff --git a/runtime/ios/guest/kernarium.mjs b/runtime/ios/guest/kernarium.mjs
+new file mode 100644
+index 000000000..c3cbb95fb
+--- /dev/null
++++ b/runtime/ios/guest/kernarium.mjs
+@@ -0,0 +1,261 @@
++import { closeSync } from 'node:fs';
++import { Socket } from 'node:net';
++import { basename, isAbsolute, relative, resolve } from 'node:path';
++import { PassThrough } from 'node:stream';
++import { once } from 'node:events';
++import { OutputCollector } from '@deepseek-ai/dsh-subprocess-local/output';
++import { VirtualSubprocessRuntime } from '../../ohos/process/runtime.mjs';
++
++const failure = (code, message) => Object.assign(new Error(message), { code });
++const unavailable = () => failure('ERR_IOS_SANDBOX_UNAVAILABLE', 'Linux 沙箱正在启动或不可用，请检查沙箱状态后重试。');
++
++export async function* sandboxEvents(request, signal) {
++  yield* exchange(request, signal);
++}
++
++async function* exchange(request, signal, openTerminal) {
++  signal?.throwIfAborted();
++  const binding = process._linkedBinding('dsh_ios_guest_config');
++  const connection = await binding.connect();
++  if (connection === null) throw unavailable();
++  const fd = binding.take(connection);
++  let socket;
++  try {
++    signal?.throwIfAborted();
++    socket = new Socket({ fd, readable: true, writable: true });
++  } catch (error) {
++    closeSync(fd);
++    throw error;
++  }
++  socket.setEncoding('utf8');
++  const abort = () => socket.destroy(signal.reason ?? failure('ABORT_ERR', '任务已取消。'));
++  signal?.addEventListener('abort', abort, { once: true });
++  if (!openTerminal) socket.setTimeout(635_000, () => socket.destroy(unavailable()));
++  // Attach consumption before writing, including the connection error path.
++  const reading = socket[Symbol.asyncIterator]();
++  socket.write(JSON.stringify({ version: 1, ...request }) + '\n');
++  let buffered = '';
++  try {
++    for await (const chunk of { [Symbol.asyncIterator]: () => reading }) {
++      buffered += chunk;
++      if (Buffer.byteLength(buffered) > 8 * 1024 * 1024) throw unavailable();
++      let newline;
++      while ((newline = buffered.indexOf('\n')) !== -1) {
++        const message = JSON.parse(buffered.slice(0, newline));
++        buffered = buffered.slice(newline + 1);
++        if (message.event === 'error') throw failure('ERR_IOS_SANDBOX_TASK', message.message);
++        if (openTerminal && message.event === 'started') openTerminal(socket);
++        yield message;
++        if (message.event === 'exit' || message.event === 'result') return;
++      }
++    }
++    throw unavailable();
++  } finally {
++    signal?.removeEventListener('abort', abort);
++    socket.destroy();
++  }
++}
++
++async function startTerminal(spec, cwd) {
++  const { argv, cols, rows, signal } = spec;
++  const [shell, argument] = argv;
++  if (spec.shellActivity !== true || spec.terminalType !== 'xterm-256color' ||
++      !['/bin/bash', '/bin/sh'].includes(shell) || argv.length !== 2 || argument !== '-i') {
++    throw failure('ERR_IOS_SANDBOX_TERMINAL', '该终端需要由应用内的终端页面打开。');
++  }
++  signal?.throwIfAborted();
++  const controller = new AbortController();
++  const abortStartup = () => controller.abort(signal.reason);
++  signal?.addEventListener('abort', abortStartup, { once: true });
++  const output = new PassThrough();
++  // A controller can close the consumer before the guest exits.
++  output.on('error', error => controller.abort(error));
++  const started = Promise.withResolvers();
++  let socket;
++  let running = true;
++  const done = (async () => {
++    try {
++      const request = { op: 'terminal.open', cwd, shell, cols, rows };
++      for await (const event of exchange(request, controller.signal, connection => { socket = connection; })) {
++        if (event.event === 'started') {
++          signal?.removeEventListener('abort', abortStartup);
++          started.resolve(event.pid);
++        } else if (event.event === 'stdout') {
++          if (!output.write(Buffer.from(event.data, 'base64'))) {
++            await once(output, 'drain', { signal: controller.signal });
++          }
++        } else if (event.event === 'exit') {
++          return { exitCode: event.code < 0 ? 128 - event.code : event.code, signal: null };
++        }
++      }
++      throw unavailable();
++    } catch (error) {
++      started.reject(error);
++      if (controller.signal.aborted) return { exitCode: null, signal: 'SIGHUP' };
++      throw error;
++    } finally {
++      running = false;
++      signal?.removeEventListener('abort', abortStartup);
++      output.end();
++    }
++  })();
++  done.catch(() => {});
++  const pid = await started.promise;
++  function send(frame) {
++    if (!running || !socket?.writable) throw failure('ERR_IOS_SANDBOX_TERMINAL', '终端已结束。');
++    return new Promise((resolve, reject) => {
++      socket.write(JSON.stringify(frame) + '\n', error => error ? reject(error) : resolve());
++    });
++  }
++  return {
++    pid, output, done,
++    get running() { return running; },
++    write: data => send({ event: 'write', data: Buffer.from(data).toString('base64') }),
++    resize: (cols, rows) => send({ event: 'resize', cols, rows }),
++    // Keep unattended shells with jobs alive; the guest owns a bounded number of PTYs.
++    inspectActivity: async () => ({ state: running ? 'unknown' : 'idle', revision: Number(!running) }),
++    async terminate() {
++      controller.abort();
++      await done.catch(() => {});
++    },
++  };
++}
++
++function guestPath(root, hostPath) {
++  const path = relative(root, resolve(root, hostPath));
++  if (isAbsolute(path) || path === '..' || path.startsWith('../')) {
++    throw failure('EACCES', '工作目录不在沙箱授权的工作区内。');
++  }
++  return path || '.';
++}
++
++function guestArgument(root, value) {
++  if (value.startsWith('/dsh-go/ohos/bin/')) return basename(value);
++  if (value === root || value.startsWith(root + '/')) {
++    return '/workspace/' + guestPath(root, value);
++  }
++  return value;
++}
++
++export function createKernariumCommandRouter(config) {
++  const live = new Set();
++  const terminals = new Set();
++  const backend = { prepare: argv => argv, spawn };
++  // Retain DSH Go's one-use confinement tickets, policy validation and scope
++  // checks. The router hands every approved command directly to the guest.
++  const gate = new VirtualSubprocessRuntime(config, { selectExternal: () => backend });
++  const workspace = gate.workspaceRoots[0];
++  let closed = false;
++
++  function spawn(spec) {
++    if (closed) throw unavailable();
++    const { policy, stdio, signal } = spec;
++    if (!policy || !['read-only', 'workspace-write'].includes(policy.mode)) {
++      throw failure('EACCES', 'Linux 沙箱执行需要现有的工作区审批。');
++    }
++    if (stdio.stdin === 'pipe' || stdio.control === 'pipe') {
++      throw failure('ERR_IOS_SANDBOX_STREAM', '此操作需要流式输入，请用沙箱桌面终端。');
++    }
++
++    const scope = guestPath(workspace, policy.workspaceRoot);
++    const cwdRoot = spec.cwd === '/workspace' || spec.cwd.startsWith('/workspace/') ? '/workspace' : workspace;
++    const cwd = guestPath(cwdRoot, spec.cwd);
++    const argv = spec.argv.map(value => guestArgument(workspace, value));
++    const input = typeof stdio.stdin === 'object' ? Buffer.from(stdio.stdin.data) : undefined;
++    if (input?.length > 524_288) throw failure('ERR_IOS_SANDBOX_STDIN', '输入超过 512 KiB。');
++    const abort = new AbortController();
++    const terminate = () => abort.abort(failure('ABORT_ERR', '任务已取消。'));
++    signal?.throwIfAborted();
++    signal?.addEventListener('abort', terminate, { once: true });
++    const collected = {}, streams = {};
++    for (const label of ['stdout', 'stderr']) {
++      const mode = stdio[label];
++      if (mode === 'pipe') {
++        streams[label] = new PassThrough();
++        streams[label].on('error', terminate);
++      } else if (mode !== 'inherit') {
++        collected[label] = new OutputCollector(mode.maxBytes, label, mode.spill && {
++          maxBytes: mode.spill.maxBytes, dir: gate.temporaryRoot, onFailure: config.onSpillFailure,
++        });
++      }
++    }
++    const started = Promise.withResolvers();
++    started.promise.catch(() => {});
++    const handle = { started: started.promise, collected, ...streams, terminate,
++      waitForExit: async () => { await handle.done.catch(() => {}); return true; } };
++    handle.done = (async () => {
++      try {
++        for await (const event of sandboxEvents({
++          op: 'exec', argv, cwd, scope, mode: policy.mode, timeoutSeconds: 600,
++          ...(input?.length ? { stdin: input.toString('base64') } : {}),
++        }, abort.signal)) {
++          started.resolve();
++          if (event.event === 'exit') return { exitCode: event.code < 0 ? 128 - event.code : event.code, signal: null };
++          if (event.event !== 'stdout' && event.event !== 'stderr') continue;
++          const bytes = Buffer.from(event.data, 'base64');
++          if (collected[event.event]) {
++            collected[event.event].push(bytes);
++          } else {
++            const target = streams[event.event] ?? process[event.event];
++            if (!target.write(bytes)) await once(target, 'drain', { signal: abort.signal });
++          }
++        }
++        throw unavailable();
++      } catch (error) {
++        started.reject(error);
++        if (abort.signal.aborted) return { exitCode: null, signal: 'SIGTERM' };
++        throw error;
++      } finally {
++        signal?.removeEventListener('abort', terminate);
++        live.delete(handle);
++        for (const collector of Object.values(collected)) collector.seal();
++        for (const stream of Object.values(streams)) stream.end();
++      }
++    })();
++    handle.done.catch(() => {});
++    live.add(handle);
++    return handle;
++  }
++
++  return {
++    get closed() { return closed; },
++    get live() { return live; },
++    get roots() { return gate.roots; },
++    get temporaryRoot() { return gate.temporaryRoot; },
++    get guestMetadata() { return { source: 'kernarium', installed: 'present' }; },
++    capabilities: Object.freeze({
++      kind: 'linux', shell: 'bash', platform: 'linux', streamingOutput: true, stdin: 'batch',
++      processSpawn: true, python: true, nodeScripts: 'linux',
++      commands: ['bash', 'ls', 'cat', 'grep', 'rg', 'find', 'awk', 'sed', 'git', 'curl', 'node', 'npm', 'python3', 'pip', 'cc', 'c++', 'make'],
++      confinement: ['read-only', 'workspace-write'],
++    }),
++    spawn: spec => gate.spawn(spec), prepare: (...args) => gate.prepare(...args),
++    spawnPlugin: spec => spawn(spec),
++    async resolveExecutable(command, _env, signal) {
++      signal?.throwIfAborted();
++      if (typeof command !== 'string' || !command || command.includes('\0')) throw new TypeError('invalid executable');
++      return guestArgument(workspace, command);
++    },
++    async terminalEnvironment() { return { platform: 'posix', defaultShell: '/bin/bash' }; },
++    async spawnTerminal(spec) {
++      if (closed) throw unavailable();
++      const cwd = spec.cwd === '/workspace' || spec.cwd.startsWith('/workspace/') ? '/workspace' : workspace;
++      const terminal = await startTerminal(spec, guestPath(cwd, spec.cwd));
++      if (closed) {
++        await terminal.terminate();
++        throw unavailable();
++      }
++      terminals.add(terminal);
++      const remove = () => terminals.delete(terminal);
++      terminal.done.then(remove, remove);
++      return terminal;
++    },
++    async dispose() {
++      closed = true;
++      for (const job of live) job.terminate();
++      await Promise.allSettled([...terminals].map(terminal => terminal.terminate()));
++      await Promise.allSettled([...live].map(job => job.done));
++      await gate.dispose();
++    },
++  };
++}
+diff --git a/runtime/media/dsh-media/data/models.json b/runtime/media/dsh-media/data/models.json
+index 73b780f1d..ff954fd82 100644
+--- a/runtime/media/dsh-media/data/models.json
++++ b/runtime/media/dsh-media/data/models.json
+@@ -1,7 +1,7 @@
+ {
+   "v": 1,
+-  "revision": "2026-11-01.0.3.0",
+-  "asOf": "2026-11-01",
++  "revision": "2026-12-03.0.3.0",
++  "asOf": "2026-12-03",
+   "contract": "dsh-go/media/catalog",
+   "capabilities": {
+     "tools": [
+@@ -120,6 +120,13 @@
+       "verifiedAt": "2026-10-31",
+       "level": "official-page-read",
+       "verification": "Lite stops new purchases; use documented Pro replacement; no paid request"
++    },
++    {
++      "id": "google-native-banana",
++      "url": "https://ai.google.dev/gemini-api/docs/image-generation",
++      "verifiedAt": "2026-12-03",
++      "level": "official-page-read",
++      "scope": "Nano Banana model IDs and single-image REST request through the Gemini Interactions API."
+     }
+   ],
+   "models": [
+@@ -254,6 +261,102 @@
+         "google-openai-images"
+       ]
+     },
++    {
++      "id": "gemini-nano-banana-2.1",
++      "label": "Nano Banana 2.1",
++      "kind": "image",
++      "profile": "gemini-interactions",
++      "ratios": [
++        "1:1",
++        "2:3",
++        "3:2",
++        "9:16",
++        "16:9"
++      ],
++      "sizes": [],
++      "aspectSizes": {},
++      "qualities": [],
++      "maxN": 1,
++      "maxRefs": 0,
++      "edit": false,
++      "extend": false,
++      "upscale": false,
++      "sources": [
++        "google-native-banana"
++      ]
++    },
++    {
++      "id": "gemini-3.1-flash-image",
++      "label": "Nano Banana 2",
++      "kind": "image",
++      "profile": "gemini-interactions",
++      "ratios": [
++        "1:1",
++        "2:3",
++        "3:2",
++        "9:16",
++        "16:9"
++      ],
++      "sizes": [],
++      "aspectSizes": {},
++      "qualities": [],
++      "maxN": 1,
++      "maxRefs": 0,
++      "edit": false,
++      "extend": false,
++      "upscale": false,
++      "sources": [
++        "google-native-banana"
++      ]
++    },
++    {
++      "id": "gemini-3.1-flash-lite-image",
++      "label": "Nano Banana 2 Lite",
++      "kind": "image",
++      "profile": "gemini-interactions",
++      "ratios": [
++        "1:1",
++        "2:3",
++        "3:2",
++        "9:16",
++        "16:9"
++      ],
++      "sizes": [],
++      "aspectSizes": {},
++      "qualities": [],
++      "maxN": 1,
++      "maxRefs": 0,
++      "edit": false,
++      "extend": false,
++      "upscale": false,
++      "sources": [
++        "google-native-banana"
++      ]
++    },
++    {
++      "id": "gemini-3-pro-image",
++      "label": "Nano Banana Pro",
++      "kind": "image",
++      "profile": "gemini-interactions",
++      "ratios": [
++        "1:1",
++        "2:3",
++        "3:2",
++        "9:16",
++        "16:9"
++      ],
++      "sizes": [],
++      "aspectSizes": {},
++      "qualities": [],
++      "maxN": 1,
++      "maxRefs": 0,
++      "edit": false,
++      "extend": false,
++      "upscale": false,
++      "sources": [
++        "google-native-banana"
++      ]
++    },
+     {
+       "id": "doubao-seedream-5-0-pro-260628",
+       "label": "Seedream 5.0 Pro",
+@@ -608,6 +711,23 @@
+       ],
+       "kind": "image",
+       "keyGroup": "gemini"
++    },
++    {
++      "id": "gemini-nano-banana",
++      "label": "Gemini · Nano Banana",
++      "labelEn": "Gemini · Nano Banana",
++      "provider": "gemini",
++      "profile": "gemini-interactions",
++      "baseUrl": "https://generativelanguage.googleapis.com",
++      "responseFormat": "",
++      "models": [
++        "gemini-nano-banana-2.1",
++        "gemini-3.1-flash-image",
++        "gemini-3.1-flash-lite-image",
++        "gemini-3-pro-image"
++      ],
++      "kind": "image",
++      "keyGroup": "gemini"
+     }
+   ],
+   "profiles": {
+@@ -663,6 +783,14 @@
+         "api.siliconflow.cn"
+       ],
+       "cancel": "unsupported"
++    },
++    "gemini-interactions": {
++      "origin": "https://generativelanguage.googleapis.com",
++      "path": "/v1beta/interactions",
++      "hosts": [
++        "generativelanguage.googleapis.com"
++      ],
++      "cancel": "none"
+     }
+   }
+ }
+diff --git a/runtime/media/dsh-media/src/adapters.js b/runtime/media/dsh-media/src/adapters.js
+index 3b632bc55..f4187ce46 100644
+--- a/runtime/media/dsh-media/src/adapters.js
++++ b/runtime/media/dsh-media/src/adapters.js
+@@ -38,6 +38,11 @@ export function createDescriptor(request, refs = []) {
+       body.images = refs.map(image_url => ({ image_url }));
+     }
+     if (service.responseFormat) body.response_format = service.responseFormat;
++  } else if (profile === 'gemini-interactions') {
++    if (n !== 1 || refs.length) fail('invalid_request');
++    headers['api-revision'] = '2026-05-20';
++    body = { model: model.id, input: prompt, store: false,
++      response_format: { type: 'image', ...(aspect ? { aspect_ratio: aspect } : {}) } };
+   } else if (profile === 'ark-image') {
+     body = { model: model.id, prompt, size: size ?? model.sizes[0], response_format: 'url', ...(refs.length ? { image: refs[0] } : {}) };
+   } else if (profile === 'ali-wan-image') {
+@@ -67,6 +72,13 @@ function errorStatus(status, value, failedTaskReceipt = false) {
+ }
+ export function normalizeImages(profile, value, n) {
+   let rows = value?.data;
++  if (profile === 'gemini-interactions') {
++    if (value?.status !== 'completed' || !Array.isArray(value.steps)) fail('response');
++    rows = value.steps.flatMap(step =>
++      step?.type === 'model_output' && Array.isArray(step.content) ? step.content : [])
++      .filter(block => block?.type === 'image')
++      .map(block => ({ b64_json: block.data }));
++  }
+   if (profile === 'ali-wan-image') rows = value?.output?.choices?.flatMap(choice => choice?.message?.content ?? []).filter(row => row?.type !== 'text' && row?.text === undefined).map(row => ({ url: row?.image }));
+   if (profile === 'silicon-image') rows = value?.images;
+   if (!Array.isArray(rows) || rows.length !== n || rows.some(row => !row || row.error || row.is_image_safe === false
+@@ -98,7 +110,9 @@ export function createMediaClient({ transport, queryTimeoutMs = 30_000 } = {}) {
+     const timer = AbortSignal.timeout(timeoutMs);
+     const active = signal ? AbortSignal.any([signal, timer]) : timer;
+     const body = descriptor.body === undefined ? undefined : Buffer.from(JSON.stringify(descriptor.body));
+-    const options = { method: descriptor.method, headers: { authorization: 'Bearer ' + secret,
++    const credential = service.profile === 'gemini-interactions' ? { 'x-goog-api-key': secret }
++      : { authorization: 'Bearer ' + secret };
++    const options = { method: descriptor.method, headers: { ...credential,
+       'content-type': 'application/json', accept: 'application/json', 'accept-encoding': 'identity', ...descriptor.headers }, body, signal: active, maxBytes: maxResponseBytes };
+     const rethrow = error => {
+       if (timer.aborted && !signal?.aborted) fail('timeout');
+diff --git a/runtime/media/dsh-media/src/budget-ledger.js b/runtime/media/dsh-media/src/budget-ledger.js
+index eb368b5b6..4bd0ed017 100644
+--- a/runtime/media/dsh-media/src/budget-ledger.js
++++ b/runtime/media/dsh-media/src/budget-ledger.js
+@@ -6,6 +6,7 @@ import { mkdir, lstat, realpath, open, rename, unlink } from 'node:fs/promises';
+ import { isAbsolute, join, dirname } from 'node:path';
+ import { createHash, randomUUID } from 'node:crypto';
+ import { withFileLock } from '@deepseek-ai/dsh-atomic-write';
++import { mediaDurabilityBoundary } from './storage.js';
+ 
+ const MAX_BYTES = 8 * 1024 * 1024;
+ const DEFAULT_LIMIT = 20_000_000;
+@@ -124,7 +125,9 @@ function usedFor(state, day) {
+  * trustedDirectory must be a canonical private path selected by host code.
+  * clock/checkpoint are in-process test seams, never config/tool arguments.
+  */
+-export function createBudgetLedger(trustedDirectory, { clock = Date.now, checkpoint = async () => {} } = {}) {
++export function createBudgetLedger(trustedDirectory, {
++  clock = Date.now, checkpoint = async () => {}, durabilityRoot,
++} = {}) {
+   if (typeof trustedDirectory !== 'string' || !isAbsolute(trustedDirectory)) fail('invalid_directory');
+   const filename = join(trustedDirectory, 'ledger-v1.json');
+   const marker = join(trustedDirectory, 'initialized-v1.json');
+@@ -193,12 +196,11 @@ export function createBudgetLedger(trustedDirectory, { clock = Date.now, checkpo
+     await mkdir(trustedDirectory, { recursive: true, mode: 0o700 });
+     await guardDirectory();
+     // Repair ancestors even when a previous creator died after mkdir. The
+-    // Direct runtime synced its installed rootfs before startup; otherwise
+-    // only the filesystem root is an established durability boundary.
+-    const directRoot = globalThis[Symbol.for('dsh.go.direct')]?.root;
++    // Sync through the established host root, including the root itself.
++    const boundary = mediaDurabilityBoundary(trustedDirectory, durabilityRoot);
+     for (let path = trustedDirectory; ; path = dirname(path)) {
+       await syncDirectory(path);
+-      if (path === directRoot || dirname(path) === path) break;
++      if (path === boundary || dirname(path) === path) break;
+     }
+     await guardDirectory();
+   }
+diff --git a/runtime/media/dsh-media/src/budget.js b/runtime/media/dsh-media/src/budget.js
+index bfd11b2c7..74109b14f 100644
+--- a/runtime/media/dsh-media/src/budget.js
++++ b/runtime/media/dsh-media/src/budget.js
+@@ -8,11 +8,11 @@ import { checkAbort, fail } from './errors.js';
+ // No bundled tariff is sufficiently bounded for all prompt/input token charges.
+ // Unknown prices use an explicitly approved conservative hold, never a fake estimate.
+ export async function admitGeneration(request, context) {
+-  const { signal, authorizeWorkspace, hostStateDir, sessionId, keyRef, budget, approve } = context;
++  const { signal, authorizeWorkspace, hostStateDir, durabilityRoot, sessionId, keyRef, budget, approve } = context;
+   checkAbort(signal);
+   const workspace = await authorizeWorkspace();
+   const rid = 'm_' + randomUUID();
+-  const ledger = createBudgetLedger(join(hostStateDir, 'budget'));
++  const ledger = createBudgetLedger(join(hostStateDir, 'budget'), { durabilityRoot });
+   try {
+     let state = await ledger.snapshot({ signal });
+     if (state.dailyLimitMicros !== budget.dailyMicros) {
+@@ -70,7 +70,7 @@ function budgetFailure(error) {
+ // no new submission, reservation or provider credential target may be substituted.
+ export async function recoverAdmission(rid, context) {
+   if (!/^m_[a-f0-9-]{36}$/.test(rid)) fail('invalid_request');
+-  const ledger = createBudgetLedger(join(context.hostStateDir, 'budget'));
++  const ledger = createBudgetLedger(join(context.hostStateDir, 'budget'), { durabilityRoot: context.durabilityRoot });
+   const state = await ledger.snapshot({ signal: context.signal });
+   const record = state.requests.find(row => row.rid === rid);
+   if (!record || record.request.sessionId !== context.sessionId || !record.payload) fail('permission');
+diff --git a/runtime/media/dsh-media/src/http.js b/runtime/media/dsh-media/src/http.js
+index 974f37b3d..964cf80ca 100644
+--- a/runtime/media/dsh-media/src/http.js
++++ b/runtime/media/dsh-media/src/http.js
+@@ -26,6 +26,9 @@ for (const [address, prefix] of [
+   ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20],
+ ]) denied6.addSubnet(address, prefix, 'ipv6');
+ 
++const proxyAddresses = new BlockList();
++proxyAddresses.addSubnet('198.18.0.0', 15, 'ipv4');
++
+ export function isPublicAddress(address) {
+   const family = isIP(address);
+   if (family === 4) return !denied4.check(address, 'ipv4');
+@@ -83,6 +86,14 @@ function createHttpPreparer({ allowLoopback = false, lookup = dnsLookup } = {})
+     const url = parseMediaUrl(value, { allowLoopback });
+     const host = hostname(url);
+     const literal = isIP(host);
++    // A system proxy can return a synthetic DNS address for the official
++    // image APIs. Keep the exception scoped to their named HTTPS POSTs.
++    const officialImageRequest = method === 'POST' && !url.search && (
++      (url.origin === 'https://api.openai.com'
++        && ['/v1/images/generations', '/v1/images/edits'].includes(url.pathname))
++      || (url.origin === 'https://generativelanguage.googleapis.com'
++        && ['/v1beta/interactions', '/v1beta/openai/images/generations'].includes(url.pathname))
++    );
+     let addresses;
+     try {
+       addresses = literal ? [{ address: host, family: literal }]
+@@ -97,7 +108,8 @@ function createHttpPreparer({ allowLoopback = false, lookup = dnsLookup } = {})
+         if (allowLoopback && (entry.address === '127.0.0.1' || entry.address === '::1')) {
+           return !literal;
+         }
+-        return !isPublicAddress(entry.address);
++        return !isPublicAddress(entry.address) && !(officialImageRequest
++          && entry.family === 4 && isIP(entry.address) === 4 && proxyAddresses.check(entry.address, 'ipv4'));
+       })) fail('unsafe_url');
+     const selected = addresses[0];
+     const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+@@ -118,6 +130,7 @@ function createHttpPreparer({ allowLoopback = false, lookup = dnsLookup } = {})
+           agent: false,
+           family: 0,
+           servername: literal ? undefined : host,
++          ...(officialImageRequest ? { rejectUnauthorized: true } : {}),
+           autoSelectFamily: true,
+           maxHeaderSize: 16384,
+           signal,
+diff --git a/runtime/media/dsh-media/src/index.js b/runtime/media/dsh-media/src/index.js
+index 27d8103de..77ea4e2e4 100644
+--- a/runtime/media/dsh-media/src/index.js
++++ b/runtime/media/dsh-media/src/index.js
+@@ -207,7 +207,7 @@ export function selectedRequest(args, snapshot, readyServices, toolName = 'gener
+  * The dependency argument is an in-process unit-test seam, not a config or tool field.
+  * Real startup always calls this with the imported core.
+  */
+-export function installMedia(ctx, config, { generate, admit = admitGeneration, engineOptions = {} } = {}) {
++export function installMedia(ctx, config, { generate, admit = admitGeneration, engineOptions = {}, durabilityRoot } = {}) {
+   const production = generate === undefined;
+   generate ??= (request, context) => generateMedia(request, { ...context, ...engineOptions });
+   const results = new Map();
+@@ -281,7 +281,8 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
+             // A completed tool call's signal must not kill the background producer.
+             const workSignal = background ? AbortSignal.any([controller.signal, lifetime.signal, lease.signal]) : signal;
+             const context = {
+-              signal: workSignal, limits: { ...snapshot.limits }, hostStateDir, sessionId: session.id,
++              signal: workSignal, limits: { ...snapshot.limits }, hostStateDir,
++              durabilityRoot, sessionId: session.id,
+               keyRef: selected.keyRef, budget: snapshot.budget,
+               approve: reason => ctx.approval?.request({ agent, toolName, callId: exec.callId, reason, signal }),
+               authorizeWorkspace: createWorkspaceAuthorizer(ctx, exec, workSignal),
+@@ -374,7 +375,8 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
+           for (const entry of results.values()) {
+             if (entry.session === session && entry.value.meta.rid === args.rid && entry.value.meta.status === 'running') return entry.value;
+           }
+-          const context = { signal, hostStateDir, sessionId: session.id, limits: { ...snapshot.limits },
++          const context = { signal, hostStateDir, durabilityRoot,
++            sessionId: session.id, limits: { ...snapshot.limits },
+             authorizeWorkspace: createWorkspaceAuthorizer(ctx, exec, signal) };
+           const saved = await recoverAdmission(args.rid, context);
+           const service = services.find(s => s.id === saved.request.service.id);
+@@ -477,8 +479,10 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
+ 
+ export async function apply(ctx, config) {
+   // The single-Host startup contract excludes live producers; refreshes do not.
+-  await createBudgetLedger(join(resolveDshHome(config.dshHome), 'media', 'dsh-media', 'budget')).releaseReserved();
++  const durabilityRoot = process.env.DSH_IOS_MEDIA_DURABILITY_ROOT;
++  await createBudgetLedger(join(resolveDshHome(config.dshHome), 'media', 'dsh-media', 'budget'),
++    { durabilityRoot }).releaseReserved();
+   ctx.fiber.assertActive();
+-  const installed = installMedia(ctx, config);
++  const installed = installMedia(ctx, config, { durabilityRoot });
+   await installed.ready;
+ }
+diff --git a/runtime/media/dsh-media/src/media-engine.js b/runtime/media/dsh-media/src/media-engine.js
+index ae8e78247..14d6aa217 100644
+--- a/runtime/media/dsh-media/src/media-engine.js
++++ b/runtime/media/dsh-media/src/media-engine.js
+@@ -139,7 +139,8 @@ export async function generateMedia(request, context) {
+           remoteSucceeded = true; // Later download/storage failures do not make this outcome unknown.
+           context.job?.updateProgress('正在保存视频原件');
+           const staged = await (context.stageDownload ?? createStreamStager())(task.url, {
+-            directory: store.stagingDirectory, signal, maxBytes: context.limits.maxVideoBytes,
++            directory: store.stagingDirectory, durabilityRoot: context.durabilityRoot,
++            signal, maxBytes: context.limits.maxVideoBytes,
+             ownDownload: store.ownDownload,
+           });
+           const info = await inspectVideo(staged.path, signal);
+diff --git a/runtime/media/dsh-media/src/storage.js b/runtime/media/dsh-media/src/storage.js
+index cfe379cd8..1b80a4d06 100644
+--- a/runtime/media/dsh-media/src/storage.js
++++ b/runtime/media/dsh-media/src/storage.js
+@@ -9,6 +9,13 @@ function under(root, path) {
+   return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel));
+ }
+ 
++// A mobile host can provide an established, canonical app-owned directory.
++// Keep the full ancestor barrier for any path outside an established root.
++export function mediaDurabilityBoundary(path, configuredRoot) {
++  const root = configuredRoot || globalThis[Symbol.for('dsh.go.direct')]?.root;
++  return typeof root === 'string' && isAbsolute(root) && under(root, path) ? root : undefined;
++}
++
+ async function directory(path) {
+   try { await mkdir(path, { mode: 0o700 }); }
+   catch (error) { if (error?.code !== 'EEXIST') throw error; }
+diff --git a/runtime/media/dsh-media/src/stream-staging.js b/runtime/media/dsh-media/src/stream-staging.js
+index 1407e3f43..7dcd26bff 100644
+--- a/runtime/media/dsh-media/src/stream-staging.js
++++ b/runtime/media/dsh-media/src/stream-staging.js
+@@ -9,6 +9,7 @@ import { join, isAbsolute, dirname } from 'node:path';
+ import { randomUUID, createHash } from 'node:crypto';
+ import { parseMediaUrl, isPublicAddress } from './http.js';
+ import { MediaError, checkAbort, fail } from './errors.js';
++import { mediaDurabilityBoundary } from './storage.js';
+ 
+ export const MAX_STAGED_DOWNLOAD_BYTES = 300 * 1024 * 1024;
+ const same = (a, b) => typeof a?.ino === 'bigint' && a.ino !== 0n && a.dev === b?.dev && a.ino === b?.ino;
+@@ -45,7 +46,9 @@ export async function writeStagedChunk(handle, chunk, hash, signal) {
+ 
+ /** Factory test option permits only literal loopback HTTP, never a hostname resolving to loopback. */
+ export function createStreamStager({ allowLoopback = false, lookup = dnsLookup } = {}) {
+-  return async function stageDownload(urlValue, { directory, maxBytes = MAX_STAGED_DOWNLOAD_BYTES, timeoutMs = 120_000, signal, ownDownload } = {}) {
++  return async function stageDownload(urlValue, {
++    directory, durabilityRoot, maxBytes = MAX_STAGED_DOWNLOAD_BYTES, timeoutMs = 120_000, signal, ownDownload,
++  } = {}) {
+     if (typeof urlValue !== 'string' || typeof directory !== 'string' || !isAbsolute(directory) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_STAGED_DOWNLOAD_BYTES
+       || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 1_800_000) fail('invalid_request');
+     checkAbort(signal);
+@@ -90,11 +93,9 @@ export function createStreamStager({ allowLoopback = false, lookup = dnsLookup }
+       if (!same(await directoryHandle.stat({ bigint: true }), dirIdentity)) fail('permission');
+       // Probe/sync even an existing directory. Existence is not a durability receipt.
+       await storageOperation(directoryHandle.sync());
+-      // The installed Direct root already has a durability barrier. Repair every
+-      // ancestor below it, including entries another creator left unsynced.
+-      // Paths outside that root retain the full filesystem-root barrier.
+-      const directRoot = globalThis[Symbol.for('dsh.go.direct')]?.root;
+-      for (let ancestor = directory; ancestor !== directRoot && dirname(ancestor) !== ancestor;) {
++      // Repair ancestors through the established host root.
++      const boundary = mediaDurabilityBoundary(directory, durabilityRoot);
++      for (let ancestor = directory; ancestor !== boundary && dirname(ancestor) !== ancestor;) {
+         ancestor = dirname(ancestor);
+         const parent = await storageOperation(open(ancestor, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0)));
+         try {
+diff --git a/runtime/patches/piai-google-openai-store.diff b/runtime/patches/piai-google-openai-store.diff
+index e1c546eb8..c95e1c85d 100644
+--- a/runtime/patches/piai-google-openai-store.diff
++++ b/runtime/patches/piai-google-openai-store.diff
+@@ -1,25 +1,72 @@
+ --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
+ +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
+-@@ -1230,6 +1230,18 @@
+-     const isAntLing = provider === "ant-ling" || baseUrl.includes("api.ant-ling.com");
+-     const isCerebras = provider === "cerebras" || baseUrl.includes("cerebras.ai");
+-     const isDeepSeek = provider === "deepseek" || baseUrl.toLowerCase().includes("deepseek.com");
+-+    // Google's documented OpenAI endpoint rejects the optional store field.
+-+    // Keep other compatibility defaults and explicit model.compat overrides.
+-+    let isGoogleOpenAI = false;
++@@ -181,6 +181,7 @@
++         try {
++             const apiKey = getClientApiKey(model.provider, options?.apiKey, options?.headers);
++             const compat = getCompat(model);
+++            const isGoogleOpenAI = isGoogleOpenAIEndpoint(model.baseUrl);
++             const grammarToolInputProperties = createGrammarToolInputProperties(getDeclaredTools(normalizedContext.messages), compat.supportsOpenAIGrammarTools);
++             const cacheRetention = resolveCacheRetention(options?.cacheRetention, options?.env);
++             const cacheSessionId = cacheRetention === "none" ? undefined : options?.sessionId;
++@@ -427,6 +428,13 @@
++                     if (choice?.delta?.tool_calls) {
++                         for (const toolCall of choice.delta.tool_calls) {
++                             const { block, state } = ensureToolCallBlock(toolCall);
+++                            // Keep Google's opaque signature on the call that supplied it.
+++                            if (isGoogleOpenAI) {
+++                                const signature = toolCall.extra_content?.google?.thought_signature;
+++                                if (typeof signature === "string" && signature.length > 0) {
+++                                    block.thoughtSignature = signature;
+++                                }
+++                            }
++                             if (!block.id && toolCall.id) {
++                                 block.id = toolCall.id;
++                                 toolCallBlocksById.set(toolCall.id, block);
++@@ -853,6 +861,7 @@
++     return false;
++ }
++ export function convertMessages(model, context, compat, options) {
+++    const isGoogleOpenAI = isGoogleOpenAIEndpoint(model.baseUrl);
++     const normalizedContext = resolveTranscript(context, compat.supportsMidConvoSystemMessages);
++     const params = [];
++     const normalizeToolCallId = (id) => {
++@@ -1024,6 +1033,9 @@
++                     return {
++                         id: tc.id,
++                         type: "function",
+++                        ...(isGoogleOpenAI && tc.thoughtSignature
+++                            ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
+++                            : {}),
++                         function: {
++                             name: tc.name,
++                             arguments: JSON.stringify(tc.arguments),
++@@ -1214,6 +1226,17 @@
++  * Used as the base when model.compat is not set; explicit model.compat
++  * entries override these detected values.
++  */
+++function isGoogleOpenAIEndpoint(baseUrl) {
+ +    try {
+ +        const url = new URL(baseUrl);
+-+        isGoogleOpenAI = url.protocol === "https:" &&
+++        return url.protocol === "https:" &&
+ +            url.hostname === "generativelanguage.googleapis.com" && url.port === "" &&
+ +            (url.pathname === "/v1beta/openai" || url.pathname === "/v1beta/openai/");
+ +    }
+ +    catch {
+-+        // Leave invalid URL handling to the existing client path.
+++        return false;
+ +    }
+++}
++ function detectCompat(model) {
++     const provider = model.provider;
++     const baseUrl = model.baseUrl;
++@@ -1230,6 +1253,7 @@
++     const isAntLing = provider === "ant-ling" || baseUrl.includes("api.ant-ling.com");
++     const isCerebras = provider === "cerebras" || baseUrl.includes("cerebras.ai");
++     const isDeepSeek = provider === "deepseek" || baseUrl.toLowerCase().includes("deepseek.com");
+++    const isGoogleOpenAI = isGoogleOpenAIEndpoint(baseUrl);
+      const isNonStandard = isNvidia ||
+          isCerebras ||
+          provider === "xai" ||
+-@@ -1256,7 +1268,7 @@
++@@ -1256,7 +1280,7 @@
+      const isOpenRouterDeveloperRoleModel = isOpenRouter && (model.id.startsWith("anthropic/") || model.id.startsWith("openai/"));
+      const cacheControlFormat = provider === "openrouter" && model.id.startsWith("anthropic/") ? "anthropic" : undefined;
+      return {
+diff --git a/runtime/patches/pins.json b/runtime/patches/pins.json
+index 0591d3762..a81b41fb6 100644
+--- a/runtime/patches/pins.json
++++ b/runtime/patches/pins.json
+@@ -375,8 +375,8 @@
+     "ohos-provider-body-timeout.diff": {
+       "0.2.2-rc.1": {
+         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
+-          "after": "d9eca90d93cba3585fa214373eff02628a1b53838659d88aee7e776468f9621c",
+-          "before": "f10502eab12993c68c1f886e5de5d3aa707604f504660cb861fc1b45faffecaf"
++          "after": "bb1ccf99f713e3222815197f1a01d01676907d469201fd5f0612433145dfca3f",
++          "before": "08b8a36d1bad3d765b6a795a64c4b78ed1b421ab9282aee047f402d33864d1c8"
+         }
+       }
+     },
+@@ -475,7 +475,7 @@
+     "piai-google-openai-store.diff": {
+       "0.2.2-rc.1": {
+         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
+-          "after": "f10502eab12993c68c1f886e5de5d3aa707604f504660cb861fc1b45faffecaf",
++          "after": "08b8a36d1bad3d765b6a795a64c4b78ed1b421ab9282aee047f402d33864d1c8",
+           "before": "df81627c173163d0b918692f4a3b87e22cbdb5883b809e4d70d6152d1e68d948"
+         }
+       }
+diff --git a/tooling/ios/embed-engine.sh b/tooling/ios/embed-engine.sh
+index cf3ae5a9a..9511786a0 100755
+--- a/tooling/ios/embed-engine.sh
++++ b/tooling/ios/embed-engine.sh
+@@ -50,12 +50,6 @@ if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$INPUTS" ] ||
+   printf '%s' "$INPUTS" >"$STAMP"
+ fi
+ 
+-GUEST_BUILT="$BUILT/guest"
+-# The guest has separate source/toolchain inputs and checks its own cache. It is
+-# bundled, but no kernel starts until the user installs Linux and runs a guest job.
+-env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="${DEVELOPER_DIR:-}" \
+-  /bin/bash "$ROOT/tooling/ios/build-guest-addon.sh" "$PLATFORM_NAME" "$GUEST_BUILT"
+-
+ FRAMEWORKS="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+ RESOURCES="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+ mkdir -p "$FRAMEWORKS" "$RESOURCES/dsh-runtime"
+@@ -68,7 +62,6 @@ rm -rf "$FRAMEWORKS/NodeMobile.framework/Headers" "$FRAMEWORKS/NodeMobile.framew
+   "$FRAMEWORKS/NodeMobile.framework/_CodeSignature"
+ cp -R "$BUILT/DshNodeHost.framework" "$FRAMEWORKS/"
+ cp -R "$BUILT/DshFlock.framework" "$BUILT/DshRequireBuiltin.framework" "$FRAMEWORKS/"
+-cp -R "$GUEST_BUILT/DshGuest.framework" "$GUEST_BUILT/DshGuestBridge.framework" "$FRAMEWORKS/"
+ cp "$ENGINE/runtime.zip" "$RESOURCES/dsh-runtime/runtime.zip"
+ # The phone tools' backend is iOS's own, so it isn't in the archive runtime/ohos composes.
+ mkdir -p "$RESOURCES/dsh-runtime/phone"
+@@ -91,7 +84,7 @@ fi
+ if [ "${CODE_SIGNING_ALLOWED:-YES}" = "NO" ] || [ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+   exit 0
+ fi
+-for item in NodeMobile.framework DshNodeHost.framework DshFlock.framework DshRequireBuiltin.framework DshGuest.framework DshGuestBridge.framework; do
++for item in NodeMobile.framework DshNodeHost.framework DshFlock.framework DshRequireBuiltin.framework; do
+   /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} \
+     --preserve-metadata=identifier,entitlements "$FRAMEWORKS/$item"
+ done
+diff --git a/tooling/ios/guest-preload.js.txt b/tooling/ios/guest-preload.js.txt
+index 690f757d3..9f0971680 100644
+--- a/tooling/ios/guest-preload.js.txt
++++ b/tooling/ios/guest-preload.js.txt
+@@ -1,7 +1,11 @@
+ // Installed snapshot comes only from the iOS host, never an env/config override.
+ if ((await import('node:worker_threads')).isMainThread) {
+   const guestSnapshot = JSON.parse(process._linkedBinding('dsh_ios_guest_config').read());
+-  if (guestSnapshot?.suspended === true || guestSnapshot?.metadata?.state === 'suspended') {
++  if (guestSnapshot?.backend === 'kernarium') {
++    Object.defineProperty(globalThis, Symbol.for('dsh.go.ios.kernarium'), {
++      value: Object.freeze(guestSnapshot), writable: false, configurable: false,
++    });
++  } else if (guestSnapshot?.suspended === true || guestSnapshot?.metadata?.state === 'suspended') {
+     const { installSuspendedGuestOwner } = await import('../ios/guest/suspended.mjs');
+     installSuspendedGuestOwner({ readMetadata: () => guestSnapshot.metadata });
+   } else if (guestSnapshot?.installed === true) {
+diff --git a/tooling/ios/guest-specialization.py b/tooling/ios/guest-specialization.py
+index 4f0b400bd..b3e7ee65f 100644
+--- a/tooling/ios/guest-specialization.py
++++ b/tooling/ios/guest-specialization.py
+@@ -1,24 +1,35 @@
+ """Exact iOS-only guest additions."""
+ FILES = ('runtime/ios/guest/preload-selector.cjs', 'runtime/ios/guest/overrides.mjs', 'runtime/ios/guest/bootstrap.mjs', 'runtime/ios/guest/suspended.mjs', 'runtime/ios/guest/native-channel.mjs', 'runtime/ios/guest/channel.mjs', 'runtime/ios/guest/paths.mjs', 'runtime/ios/guest/provider.mjs', 'runtime/ios/guest/route.mjs', 'runtime/ios/guest/file-paths.mjs', 'runtime/ios/guest/delivery.mjs', 'runtime/ios/guest/metadata.mjs', 'runtime/ios/guest/cleanup-budget.mjs', 'runtime/ios/guest/virtual-filesystem.mjs')
+-EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return this.backend.temporaryRoot; }',
++FILES += ('runtime/ios/guest/kernarium.mjs', 'runtime/ios/guest/kernarium-tools.mjs')
++EDITS = {'runtime/ohos/process/index.mjs': (("import { createChildProcessFacade } from './plugin-process.mjs';",
++                                     "import { createChildProcessFacade } from './plugin-process.mjs';\n"
++                                     "import { createKernariumCommandRouter } from '../../ios/guest/kernarium.mjs';\n"
++                                     "import { installKernariumTools } from '../../ios/guest/kernarium-tools.mjs';"),
++                                    ('  get temporaryRoot() { return this.backend.temporaryRoot; }',
+                                      '  get temporaryRoot() { return this.backend.temporaryRoot; }\n'
+                                      '  isHostPath(path) { return this.backend.roots.some(root => path === root || '
+                                      'path.startsWith(root + "/")); }'),
+                                     ('  get temporaryRoot() { return this.backend.temporaryRoot; }',
+                                      '  get temporaryRoot() { return this.backend.temporaryRoot; }\n'
+-                                     '  get guestMetadata() { return this.backend.virtual.guestMetadata; }'),
++                                     '  get guestMetadata() { return this.backend.guestMetadata ?? this.backend.virtual?.guestMetadata; }'),
+                                     # HarmonyOS's own Linux (TinyEMU) isn't on iOS: gh, python3 and pip
+                                     # stay with the virtual shell, whose routing hands them to the iOS guest.
+                                     ('    this.linux = createLinuxControl();\n'
+                                      '    // Agent and plugin commands such as gh, python3 and pip run in the App\'s Linux.\n'
+                                      '    this.backend = new CommandRouter({ ...config, onSpillFailure },\n'
+                                      '      { linux: roots => createLinuxCommandBackend({ control: this.linux, ...roots, onSpillFailure }) });',
+-                                     '    // iOS: its own Linux guest takes gh, python3 and pip through the virtual shell.\n'
+-                                     '    this.backend = new CommandRouter({ ...config, onSpillFailure });'),
++                                     "    const sandbox = globalThis[Symbol.for('dsh.go.ios.kernarium')];\n"
++                                     '    this.backend = sandbox\n'
++                                     '      ? createKernariumCommandRouter({ ...config, onSpillFailure })\n'
++                                     '      : new CommandRouter({ ...config, onSpillFailure });\n'
++                                     '    if (sandbox) installKernariumTools(ctx, sandbox);'),
+                                     ("    ctx.inject(['webServer'], webCtx => registerLinuxControlRoutes(webCtx, this.linux));\n"
+                                      "    ctx.effect(() => () => this.linux.shutdown(), 'ohos Linux joined shutdown');\n",
+                                      '')),
+- 'node_modules/@deepseek-ai/dsh-tool-fs/lib/index.js': (('\t\t...cwd !== void 0 ? { cwd } : {},\n'
++ 'node_modules/@deepseek-ai/dsh-tool-fs/lib/index.js': (('function apply(ctx, config) {',
++                                                       'function apply(ctx, config) {\n'
++                                                       "  if (globalThis[Symbol.for('dsh.go.ios.kernarium')]) return;"),
++                                                      ('\t\t...cwd !== void 0 ? { cwd } : {},\n'
+                                                          '\t\tsignal: exec.signal',
+                                                          '\t\t...cwd !== void 0 ? { cwd } : {},\n'
+                                                          '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: '
+@@ -207,7 +218,7 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
+                                                            ('import z from "@deepseek-ai/schemastery";',
+                                                            'const guestDescription = metadata => '
+                                                            "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.description?.(metadata) "
+-                                                           "?? '可选 Linux 环境尚未启用。';\n"
++                                                               "?? (metadata?.source === 'kernarium' ? '命令整段在 ARM64 Linux 沙箱运行。工作区为 /workspace。运行 sandbox-info 查看内置知识索引，用 rg 在 $(sandbox-info --knowledge) 检索开发、屏幕适配、桌面、GPU 和 H5。运行 sandbox-info --json 查看当前尺寸、缩放与渲染模式。' : '可选 Linux 环境尚未启用。');\n"
+                                                            'import z from "@deepseek-ai/schemastery";'),
+                                                           ('。没有系统进程、PTY、Python 或 WASM；',
+                                                            '。当前虚拟 shell 本身没有系统进程、PTY、Python 或 WASM；'),
+@@ -218,12 +229,12 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
+ # Root grants exist only in exact installed-iOS replacements. Default modules stay byte-identical.
+ FILES += ('runtime/ios/guest/root-grants.mjs',)
+ EDITS['node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js'] += (
+-    ('\t\t\t\tworkdir: {', '\t\t\t\tlinux_root_write: { type: "string", description: "Optional nonempty reason requesting one-call permission to modify the installed Linux system disk (packages/configuration). Always asks independently of workspace mode; omit for ordinary reads or workspace/tmp writes." },\n\t\t\t\tworkdir: {'),
++    ('\t\t\t\tworkdir: {', '\t\t\t\t...(ctx.get("subprocess")?.guestMetadata?.source === "kernarium" ? {} : { linux_root_write: { type: "string", description: "Optional nonempty reason requesting one-call permission to modify the installed Linux system disk (packages/configuration). Always asks independently of workspace mode; omit for ordinary reads or workspace/tmp writes." } }),\n\t\t\t\tworkdir: {'),
+     ('\t\t\t\tconst policy = approvedMode', '\t\t\t\tlet policy = approvedMode'),
+     ('\t\t\t\tconst dshEnv = ctx.shellEnv.collect(exec);',
+-     '\t\t\t\tif (args.linux_root_write !== void 0) {\n'
++     '\t\t\t\tif (args.linux_root_write?.trim()) {\n'
+      '\t\t\t\t\tconst owner = globalThis[Symbol.for("dsh.go.ios.guest.owner")];\n'
+-     '\t\t\t\t\tif (!owner) throw new Error("Linux system-disk approval requires the installed iOS owner");\n'
++     '\t\t\t\t\tif (!owner) throw new Error("Linux system image is read-only. Save project files in /workspace.");\n'
+      '\t\t\t\t\tpolicy = await owner.authorizeRootWrite({ reason: args.linux_root_write, command: args.command, cwd: workdir, policy, approver: ctx.get("approval"), agent: exec.agent, callId: exec.callId, signal: exec.signal });\n'
+      '\t\t\t\t}\n\t\t\t\tconst dshEnv = ctx.shellEnv.collect(exec);'),
+ )
+diff --git a/tooling/ios/specialize-runtime.py b/tooling/ios/specialize-runtime.py
+index 52cf45037..764c28e0a 100644
+--- a/tooling/ios/specialize-runtime.py
++++ b/tooling/ios/specialize-runtime.py
+@@ -231,6 +231,17 @@ def diagnostics_for_ios(name, original):
+     return data
+ 
+ 
++def is_web_frontend_asset(path):
++    return path.startswith('node_modules/@deepseek-ai/dsh-web-frontend/dist/')
++
++
++def load_model_combination():
++    spec = importlib.util.spec_from_file_location('ios_model_combination', Path(__file__).with_name('model-combination.py'))
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
+ def specialize(expanded, out, composer):
+     expanded = expanded.resolve(strict=True)
+     output = out.resolve()
+@@ -254,6 +265,11 @@ def specialize(expanded, out, composer):
+     guest_spec = importlib.util.spec_from_file_location('ios_guest_specialization', Path(__file__).with_name('guest-specialization.py'))
+     guest = importlib.util.module_from_spec(guest_spec)
+     guest_spec.loader.exec_module(guest)
++    model_combination = load_model_combination()
++    combination_files = {
++        name: model_combination.specialize(name, (expanded / 'files' / name).read_bytes())
++        for name in model_combination.EDITS
++    }
+     for name, anchors in guest.INPUT_GUARDS.items():
+         data = (expanded / 'files' / name).read_bytes()
+         if entries[name]['sha256'] != composer.digest(data) or entries[name]['size'] != len(data):
+@@ -281,7 +297,7 @@ def specialize(expanded, out, composer):
+     relocation.update(guest_overrides)
+     relocation['runtime/ios/guest/overrides.json'] = composer.json_bytes(guest_mapping)
+     relocation['runtime/ohos/preload-guest.mjs'] = ("await import('../ios/guest/overrides.mjs');\n" + guest_boot).encode()
+-    for name in (HELPER, PROVENANCE, ATTACHMENTS, PRELOAD, *DIAGNOSTIC_EDITS, *guest.EDITS):
++    for name in (HELPER, PROVENANCE, ATTACHMENTS, PRELOAD, *DIAGNOSTIC_EDITS, *guest.EDITS, *combination_files):
+         data = (expanded / 'files' / name).read_bytes()
+         if entries[name]['sha256'] != composer.digest(data) or entries[name]['size'] != len(data):
+             raise ValueError('iOS specialization input differs from shared manifest: ' + name)
+@@ -308,6 +324,13 @@ def specialize(expanded, out, composer):
+         stage = Path(temp) / 'result'
+         tree = stage / 'expanded/dsh-runtime'
+         shutil.copytree(expanded, tree)
++        # The engine resolves the frontend package manifest at startup. Its
++        # static files are only read for browser requests, which iOS no longer uses.
++        web_assets = [name for name in entries if is_web_frontend_asset(name)]
++        for name in web_assets:
++            (tree / 'files' / name).unlink()
++            entries.pop(name)
++        manifest['files'] = list(entries.values())
+         for name, data in {IMAGE_CODEC: codec, WORKER_ENV: worker_env, **relocation}.items():
+             if name in entries:
+                 raise ValueError('The shared composition already has an iOS-only file: ' + name)
+@@ -318,7 +341,7 @@ def specialize(expanded, out, composer):
+             (tree / 'files' / name).write_bytes(data)
+         manifest['files'].sort(key=lambda item: item['path'])
+         for name, data in ((HELPER, changed), (PROVENANCE, composer.json_bytes(provenance)), (ATTACHMENTS, attachments),
+-                           (PRELOAD, preload), *diagnostics.items()):
++                           (PRELOAD, preload), *diagnostics.items(), *combination_files.items()):
+             (tree / 'files' / name).write_bytes(data)
+             entries[name]['sha256'] = composer.digest(data)
+             entries[name]['size'] = len(data)
+diff --git a/tooling/ios/model-combination.py b/tooling/ios/model-combination.py
+new file mode 100644
+index 000000000..00d27aa36
+--- /dev/null
++++ b/tooling/ios/model-combination.py
+@@ -0,0 +1,228 @@
++"""Build the iOS-specific model combination into the pinned local engine."""
++
++from pathlib import Path
++
++
++def module(package, file="index.js"):
++    return f"node_modules/@deepseek-ai/{package}/lib/{file}"
++
++
++EDITS = {
++    module("dsh-tool-subagent", "model-selection-settings.js"): (
++        (
++            'allowedModels: z.array(AllowedModelRouteSchema).default([]).volatile()',
++            'allowedModels: z.array(AllowedModelRouteSchema).default([]).volatile(),\n'
++            '\t\tcombinationEnabled: z.boolean().default(false).volatile(),\n'
++            '\t\tcombinationMain: z.dict(z.string()).default({}).volatile(),\n'
++            '\t\tcombinationChild: z.dict(z.string()).default({}).volatile()',
++        ),
++        (
++            '\tcurrent() {',
++            '''\tcombination() {
++        const selection = (value) => {
++            const { provider, model, reasoningEffort } = value;
++            if (!provider?.trim() || !model?.trim()) return null;
++            return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) };
++        };
++        return {
++            enabled: this.config.combinationEnabled.get(),
++            main: selection(this.config.combinationMain.get()),
++            child: selection(this.config.combinationChild.get())
++        };
++    }
++\tcurrent() {''',
++        ),
++    ),
++    module("dsh-api-session-controller"): (
++        (
++            '\t\t\t\tawait this.requireModel(request);\n\t\t\t\tconst selected = {',
++            '''                const isCombination = request.provider === "stackisle-model-combination";
++                const combination = isCombination ? this.ctx.get("subagentModelSelection")?.combination() : null;
++                if (isCombination) {
++                    // The app names the saved pair. It cannot nominate a route outside the settings.
++                    const route = (selection) => [selection.provider, selection.model, selection.reasoningEffort ?? ""];
++                    if (!combination?.enabled || !combination.main || !combination.child ||
++                        request.model !== JSON.stringify([route(combination.main), route(combination.child)])) {
++                        throw new Error("The model combination is off or its settings changed. Select a model again.");
++                    }
++                }
++                const main = combination?.main ?? request;
++                await this.requireModel(main);
++                if (combination) {
++                    await this.requireModel(combination.child);
++                    await this.ctx.llm.resolveCallConfig(combination.child);
++                }
++                const selected = {''',
++        ),
++        (
++            '''\t\t\t\t\tprovider: request.provider,
++\t\t\t\t\tmodel: request.model,
++\t\t\t\t\t...request.reasoningEffort === void 0 ? {} : { reasoningEffort: ReasoningEffortId(request.reasoningEffort) }
++\t\t\t\t};
++\t\t\t\tawait this.ctx.llm.resolveCallConfig(selected);
++\t\t\t\tagent.model.select(selected);''',
++            '''                    provider: main.provider,
++                    model: main.model,
++                    ...main.reasoningEffort === void 0 ? {} : { reasoningEffort: ReasoningEffortId(main.reasoningEffort) }
++                };
++                await this.ctx.llm.resolveCallConfig(selected);
++                if (combination) {
++                    const model = { ...selected, subagentModel: combination.child };
++                    agent.model.select(model);
++                    return { selected: model, defaultSave: { status: "skipped" } };
++                }
++                agent.model.select(selected);''',
++        ),
++    ),
++    module("dsh-agent"): (
++        (
++            'left.reasoningEffort === right.reasoningEffort;',
++            'left.reasoningEffort === right.reasoningEffort && '
++            'left.subagentModel?.provider === right.subagentModel?.provider && '
++            'left.subagentModel?.model === right.subagentModel?.model && '
++            'left.subagentModel?.reasoningEffort === right.subagentModel?.reasoningEffort;',
++        ),
++        (
++            '''const selectionSchema = z.object({
++\tprovider: z.string().min(1),
++\tmodel: z.string().min(1),
++\treasoningEffort: z.string().min(1).transform(ReasoningEffortId).exactOptional()
++}).nullable();''',
++            '''const routeSchema = z.object({
++    provider: z.string().min(1),
++    model: z.string().min(1),
++    reasoningEffort: z.string().min(1).transform(ReasoningEffortId).exactOptional()
++});
++const selectionSchema = routeSchema.extend({ subagentModel: routeSchema.exactOptional() }).nullable();''',
++        ),
++        (
++            'key: "modelSelection",\n\tstateVersion: 3,',
++            'key: "modelSelection",\n\tstateVersion: 4,',
++        ),
++        (
++            'const lastUsed = selectionOfHeader(event.data.header);',
++            '''const lastUsed = selectionOfHeader(event.data.header);
++        const selected = state.pending ?? state.lastUsed;
++        if (selected?.subagentModel && sameRoute(selected, lastUsed) &&
++            selected.reasoningEffort === lastUsed.reasoningEffort) {
++            lastUsed.subagentModel = selected.subagentModel;
++        }''',
++        ),
++        (
++            'this.session.append("model/selection", toSelection(selection.provider, selection.model, selection.reasoningEffort));',
++            '''this.session.append("model/selection", {
++            ...toSelection(selection.provider, selection.model, selection.reasoningEffort),
++            ...(selection.subagentModel ? { subagentModel: selection.subagentModel } : {})
++        });''',
++        ),
++    ),
++    module("dsh-api-remotes", "client.js"): (
++        (
++            '''_deepseek_ai_dsh_api_session_controller_session_selectModel_result$schema$value ??= zod.z.object({ "selected": zod.z.object({
++\t\t\t"provider": zod.z.string().readonly(),
++\t\t\t"model": zod.z.string().readonly(),
++\t\t\t"reasoningEffort": zod.z.string().readonly().optional()
++\t\t}).readonly() });''',
++            '''_deepseek_ai_dsh_api_session_controller_session_selectModel_result$schema$value ??= zod.z.object({ "selected": zod.z.object({
++            "provider": zod.z.string().readonly(),
++            "model": zod.z.string().readonly(),
++            "reasoningEffort": zod.z.string().readonly().optional(),
++            "subagentModel": zod.z.object({
++                "provider": zod.z.string().readonly(),
++                "model": zod.z.string().readonly(),
++                "reasoningEffort": zod.z.string().readonly().optional()
++            }).readonly().optional()
++        }).readonly(), "defaultSave": zod.z.unknown().optional() });''',
++        ),
++    ),
++    module("dsh-tool-subagent"): (
++        (
++            '''const modelSelectionEnabled = config.modelSelection === true;
++\tconst subagentModelSelectionProjectionHandle = await ctx.sessionProjections.register(subagentModelSelectionProjectionDefinition);''',
++            '''const modelSelectionEnabled = false;
++    const configuredChild = (agent, selection) =>
++        toolName === "subagent" && config.provider === "spawn" &&
++        agent && agent.session.header.origin !== "subagent" &&
++        ctx.get("subagentModelSelection")?.combination().enabled
++            ? selection?.subagentModel
++            : undefined;''',
++        ),
++        (
++            'if (config.modelDiscovery === true) registerListSubagentModels(ctx, subagentModelSelectionProjectionHandle);',
++            '// The combination already fixes the child model in settings.',
++        ),
++        (
++            '''\t\t\t\tconst routes = subagentModelSelectionPolicy(subagentModelSelectionProjectionHandle, parent.session);
++\t\t\t\tconst modelSelectionPolicy = routes === void 0 ? void 0 : { routes };
++\t\t\t\tconst agentPreset = presets.resolve(args);
++\t\t\t\tconst modelRequest = args;
++\t\t\t\tconst parentOptions = parentAgentOptionsForDelegation(parent);
++\t\t\t\tconst requiresRoutePreflight = hasDelegationModelRequest(modelRequest) || hasConfiguredLlmSelection(config.agentOptions);
++\t\t\t\tconst requestedChildAgentOptions = requestedAgentOptions(parentOptions, requiresRoutePreflight && providerRouteDefaults !== void 0 ? {
++\t\t\t\t\t...providerRouteDefaults,
++\t\t\t\t\t...config.agentOptions
++\t\t\t\t} : config.agentOptions, modelRequest, modelSelectionEnabled);
++\t\t\t\tassertAllowedModelSelection(modelSelectionPolicy, parentOptions, requestedChildAgentOptions, modelRequest);''',
++            '''                const child = configuredChild(parent, parent.model.current());
++                if (!child) throw new Error("Select an enabled model combination to start a subagent.");
++                const agentPreset = presets.resolve(args);
++                const parentOptions = parentAgentOptionsForDelegation(parent);
++                const requestedChildAgentOptions = {
++                    ...providerRouteDefaults,
++                    ...config.agentOptions,
++                    ...child,
++                    reasoningEffort: child.reasoningEffort
++                };''',
++        ),
++        (
++            '''\t\t\t\tif (requiresRoutePreflight) {
++\t\t\t\t\tconst llm = ctx.get("llm");
++\t\t\t\t\tif (llm === void 0) throw new Error("cannot resolve the selected child LLM route because the `llm` service is unavailable");
++\t\t\t\t\tawait preflightChildLlmRoute(llm, parentOptions, requestedChildAgentOptions, exec.signal, providerRouteDefaults === void 0);
++\t\t\t\t\tif (ctx.subagents.getProvider(config.provider) !== subagentProvider) throw new Error(`subagent provider "${config.provider}" changed while resolving the child LLM route; retry the delegation`);
++\t\t\t\t}''',
++            '''                const llm = ctx.get("llm");
++                if (llm === void 0) throw new Error("Cannot resolve the child model because the LLM service is unavailable.");
++                await preflightChildLlmRoute(llm, parentOptions, requestedChildAgentOptions, exec.signal, false);
++                const stillSelected = configuredChild(parent, parent.model.current());
++                if (!stillSelected || stillSelected.provider !== child.provider || stillSelected.model !== child.model ||
++                    stillSelected.reasoningEffort !== child.reasoningEffort ||
++                    ctx.subagents.getProvider(config.provider) !== subagentProvider) {
++                    throw new Error("The model combination changed. Retry the delegation.");
++                }''',
++        ),
++        (
++            'const unregister = ctx.tools.register(definition);',
++            '''const unregister = ctx.tools.register(definition, {
++                when: ({ agent, modelSelection }) => !!configuredChild(agent, modelSelection)
++            });''',
++        ),
++        (
++            'if (mounted === void 0) return "";\n\t\t\tconst visible = [...delegationTools].filter((tool) => ctx.tools.get(tool.name, context.scope) === tool)',
++            'if (mounted === void 0) return "";\n\t\t\tconst visible = [...delegationTools].filter((tool) => ctx.tools.get(tool.name, context.scope, context.toolSet) === tool)',
++        ),
++        (
++            'ctx.tools.get(toolName, context.scope) !== mounted.definition',
++            'ctx.tools.get(toolName, context.scope, context.toolSet) !== mounted.definition',
++        ),
++    ),
++    module("dsh-tool-workflow"): (
++        (
++            'export { Config, apply, inject, name };',
++            '''// Scripted fan-out does not use the user-selected child model.
++function applyWithoutWorkflow() {}
++export { Config, applyWithoutWorkflow as apply, inject, name };''',
++        ),
++    ),
++}
++
++
++def specialize(name: str, original: bytes) -> bytes:
++    data = original.decode()
++    for before, after in EDITS[name]:
++        if after in data:
++            continue
++        if data.count(before) != 1:
++            raise ValueError(f"Model combination input changed: {Path(name).parent.parent}")
++        data = data.replace(before, after, 1)
++    return data.encode()

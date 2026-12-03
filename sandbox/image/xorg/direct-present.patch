@@ -1,0 +1,258 @@
+--- a/dri3/dri3.h
++++ b/dri3/dri3.h
+@@ -22,6 +22,9 @@
+ 
+ #ifndef _DRI3_H_
+ #define _DRI3_H_
++
++/* Never allocate new storage when exporting the original frame. */
++#define DSH_PIXMAP_DIRECT_EXPORT 0x4453574cU
+ 
+ #ifdef DRI3
+ 
+--- a/glamor/glamor_egl.c
++++ b/glamor/glamor_egl.c
+@@ -279,6 +279,8 @@
+     if (pixmap_priv->image &&
+         (modifiers_ok || !pixmap_priv->used_modifiers))
+         return TRUE;
++    if (pixmap->usage_hint == DSH_PIXMAP_DIRECT_EXPORT)
++        return FALSE;
+ 
+     switch (pixmap->drawable.depth) {
+     case 30:
+--- a/present/meson.build
++++ b/present/meson.build
+@@ -11,6 +11,12 @@
+     'present_vblank.c',
+ ]
+ 
++present_deps = [common_dep, dependency('presentproto', version: '>= 1.2')]
++if build_dri3 and host_machine.system() == 'linux'
++    srcs_present += 'present-direct.c'
++    present_deps += libdrm_dep
++endif
++
+ hdrs_present = [
+     'present.h',
+     'presentext.h',
+@@ -19,10 +25,7 @@
+ libxserver_present = static_library('libxserver_present',
+     srcs_present,
+     include_directories: inc,
+-    dependencies: [
+-        common_dep,
+-        dependency('presentproto', version: '>= 1.2')
+-    ],
++    dependencies: present_deps,
+ )
+ 
+ if build_xorg
+--- a/present/present_priv.h
++++ b/present/present_priv.h
+@@ -335,9 +335,22 @@
+ Bool
+ present_execute_wait(present_vblank_ptr vblank, uint64_t crtc_msc);
+ 
++int
++present_get_ust_msc(ScreenPtr screen, RRCrtcPtr crtc, uint64_t *ust, uint64_t *msc);
++
+ void
+-present_execute_copy(present_vblank_ptr vblank, uint64_t crtc_msc);
++present_copy_vblank(present_vblank_ptr vblank);
+ 
++#if defined(__linux__) && defined(DRI3)
++Bool present_dsh_enqueue(present_vblank_ptr vblank, uint64_t ust, uint64_t msc);
++void present_dsh_readback(DrawablePtr drawable);
++void present_dsh_forget(WindowPtr window);
++void present_dsh_close(ScreenPtr screen);
++#endif
++
++Bool
++present_execute_copy(present_vblank_ptr vblank, uint64_t ust, uint64_t crtc_msc);
++
+ void
+ present_execute_post(present_vblank_ptr vblank, uint64_t ust, uint64_t crtc_msc);
+ 
+--- a/present/present_execute.c
++++ b/present/present_execute.c
+@@ -61,8 +61,8 @@
+     return FALSE;
+ }
+ 
+-void
+-present_execute_copy(present_vblank_ptr vblank, uint64_t crtc_msc)
++Bool
++present_execute_copy(present_vblank_ptr vblank, uint64_t ust, uint64_t crtc_msc)
+ {
+     WindowPtr                   window = vblank->window;
+     ScreenPtr                   screen = window->drawable.pScreen;
+@@ -76,9 +76,24 @@
+                                              vblank->event_id,
+                                              vblank->exec_msc)) {
+         vblank->queued = TRUE;
+-        return;
++        return FALSE;
+     }
+ 
++#if defined(__linux__) && defined(DRI3)
++    if (present_dsh_enqueue(vblank, ust, crtc_msc))
++        return TRUE;
++#endif
++
++    present_copy_vblank(vblank);
++    return FALSE;
++}
++
++void
++present_copy_vblank(present_vblank_ptr vblank)
++{
++    WindowPtr                   window = vblank->window;
++    present_screen_priv_ptr     screen_priv = present_screen_priv(vblank->screen);
++
+     present_copy_region(&window->drawable, vblank->pixmap, vblank->update, vblank->x_off, vblank->y_off);
+ 
+     /* present_copy_region sticks the region into a scratch GC,
+--- a/present/present_scmd.c
++++ b/present/present_scmd.c
+@@ -173,7 +173,7 @@
+     return screen_priv->info->capabilities;
+ }
+ 
+-static int
++int
+ present_get_ust_msc(ScreenPtr screen, RRCrtcPtr crtc, uint64_t *ust, uint64_t *msc)
+ {
+     present_screen_priv_ptr     screen_priv = present_screen_priv(screen);
+@@ -625,7 +625,8 @@
+                 present_unflip(screen);
+         }
+ 
+-        present_execute_copy(vblank, crtc_msc);
++        if (present_execute_copy(vblank, ust, crtc_msc))
++            return;
+ 
+         if (vblank->queued) {
+             xorg_list_add(&vblank->event_queue, &present_exec_queue);
+--- a/present/present_screen.c
++++ b/present/present_screen.c
+@@ -56,6 +56,10 @@
+ {
+     present_screen_priv_ptr screen_priv = present_screen_priv(screen);
+ 
++#if defined(__linux__) && defined(DRI3)
++    present_dsh_close(screen);
++#endif
++
+     if (screen_priv->flip_destroy)
+         screen_priv->flip_destroy(screen);
+ 
+@@ -92,6 +96,10 @@
+     ScreenPtr screen = window->drawable.pScreen;
+     present_screen_priv_ptr screen_priv = present_screen_priv(screen);
+     present_window_priv_ptr window_priv = present_window_priv(window);
++
++#if defined(__linux__) && defined(DRI3)
++    present_dsh_forget(window);
++#endif
+ 
+     present_send_config_notify(window,
+                                window->drawable.x,
+--- a/dix/dispatch.c
++++ b/dix/dispatch.c
+@@ -129,6 +129,7 @@
+ #include "xkbsrv.h"
+ #include "client.h"
+ #include "xfixesint.h"
++#include "present_priv.h"
+ 
+ #ifdef XSERVER_DTRACE
+ #include "registry.h"
+@@ -2267,6 +2268,9 @@
+ 
+     if (pDraw->type == DRAWABLE_WINDOW) {
+         pVisibleRegion = &((WindowPtr) pDraw)->borderClip;
++#if defined(__linux__) && defined(DRI3)
++        present_dsh_readback(pDraw);
++#endif
+         pDraw->pScreen->SourceValidate(pDraw, x, y, width, height,
+                                        IncludeInferiors);
+     }
+--- a/present/present.h
++++ b/present/present.h
+@@ -164,4 +164,9 @@
+ 
+ extern _X_EXPORT uint32_t FakeScreenFps;
+ 
++#if defined(__linux__) && defined(DRI3)
++extern _X_EXPORT Bool present_dsh_needs_flush(ScreenPtr screen);
++extern _X_EXPORT void present_dsh_flush(ScreenPtr screen);
++#endif
++
+ #endif /* _PRESENT_H_ */
+--- a/hw/xfree86/drivers/modesetting/driver.c
++++ b/hw/xfree86/drivers/modesetting/driver.c
+@@ -63,6 +63,7 @@
+ #include <pciaccess.h>
+ #endif
+ #include "driver.h"
++#include "present.h"
+ 
+ static void AdjustFrame(ScrnInfoPtr pScrn, int x, int y);
+ static Bool CloseScreen(ScreenPtr pScreen);
+@@ -740,12 +741,20 @@
+     pScreen->BlockHandler(pScreen, timeout);
+     ms->BlockHandler = pScreen->BlockHandler;
+     pScreen->BlockHandler = msBlockHandler;
++#if defined(__linux__) && defined(DRI3)
++    const Bool dsh_flush = present_dsh_needs_flush(pScreen);
++    if (dsh_flush && ms->drmmode.glamor)
++        ms->glamor.finish(pScreen);
++#endif
+     if (pScreen->isGPU && !ms->drmmode.reverse_prime_offload_mode)
+         dispatch_secondary_dirty(pScreen);
+     else if (ms->dirty_enabled)
+         dispatch_dirty(pScreen);
+ 
+     ms_dirty_update(pScreen, timeout);
++#if defined(__linux__) && defined(DRI3)
++    present_dsh_flush(pScreen);
++#endif
+ }
+ 
+ static void
+--- a/dix/window.c
++++ b/dix/window.c
+@@ -2642,6 +2642,23 @@
+     DeliverEvents(pWin, &event, 1, NullWindow);
+ }
+ 
++/* Only the GTK shell maps Chromium page windows after embedding them. */
++static Bool
++dsh_staged_browser_window(WindowPtr window, WindowPtr parent)
++{
++    static const char browser_class[] = "dsh-browser-engine";
++    PropertyPtr property;
++    if (parent != window->drawable.pScreen->root ||
++        dixLookupProperty(&property, window, XA_WM_CLASS, serverClient, DixReadAccess) != Success ||
++        property->type != XA_STRING || property->format != 8)
++        return FALSE;
++
++    const char *name = property->data;
++    const char *end = memchr(name, '\0', property->size);
++    return end && property->size - (end + 1 - name) == sizeof(browser_class) &&
++        memcmp(end + 1, browser_class, sizeof(browser_class)) == 0;
++}
++
+ /*****
+  * MapWindow
+  *    If some other client has selected SubStructureReDirect on the parent
+@@ -2670,6 +2687,8 @@
+     if ((pParent = pWin->parent)) {
+         Bool anyMarked;
+ 
++        if (dsh_staged_browser_window(pWin, pParent))
++            return Success;
+         if ((!pWin->overrideRedirect) && (RedirectSend(pParent)))
+             if (MaybeDeliverMapRequest(pWin, pParent, client))
+                 return Success;

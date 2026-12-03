@@ -1,0 +1,691 @@
+{
+  "release_id": "linux-erofs",
+  "libraries": [
+    {
+      "path": "/bin/bash",
+      "package": "bash",
+      "version": "5.3.9-r1",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/bash/bash.html"
+    },
+    {
+      "path": "/bin/busybox",
+      "package": "busybox",
+      "version": "1.37.0-r31",
+      "spdx": "GPL-2.0-only",
+      "source": "https://busybox.net/"
+    },
+    {
+      "path": "/bin/coreutils",
+      "package": "coreutils",
+      "version": "9.11-r0",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/coreutils/"
+    },
+    {
+      "path": "/bin/grep",
+      "package": "grep",
+      "version": "3.12-r0",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/grep/grep.html"
+    },
+    {
+      "path": "/bin/sed",
+      "package": "sed",
+      "version": "4.9-r2",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/sed"
+    },
+    {
+      "path": "/bin/setpriv",
+      "package": "setpriv",
+      "version": "2.42.3-r1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://git.kernel.org/cgit/utils/util-linux/util-linux.git"
+    },
+    {
+      "path": "/sbin/udevd",
+      "package": "eudev",
+      "version": "3.2.14-r6",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://github.com/eudev-project/eudev"
+    },
+    {
+      "path": "/usr/bin/dbus-daemon",
+      "package": "dbus",
+      "version": "1.16.2-r2",
+      "spdx": "AFL-2.1 OR GPL-2.0-or-later",
+      "source": "https://www.freedesktop.org/Software/dbus"
+    },
+    {
+      "path": "/usr/bin/find",
+      "package": "findutils",
+      "version": "4.10.0-r1",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/findutils/"
+    },
+    {
+      "path": "/usr/bin/gawk",
+      "package": "gawk",
+      "version": "5.3.2-r2",
+      "spdx": "GPL-3.0-or-later",
+      "source": "https://www.gnu.org/software/gawk/gawk.html"
+    },
+    {
+      "path": "/usr/bin/openbox",
+      "package": "openbox",
+      "version": "3.6.1-r8",
+      "spdx": "GPL-2.0-or-later",
+      "source": "http://openbox.org"
+    },
+    {
+      "path": "/usr/bin/rg",
+      "package": "ripgrep",
+      "version": "15.1.0-r0",
+      "spdx": "MIT OR Unlicense",
+      "source": "https://github.com/BurntSushi/ripgrep"
+    },
+    {
+      "path": "/usr/bin/xauth",
+      "package": "xauth",
+      "version": "1.1.5-r0",
+      "spdx": "custom",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/bin/xclip",
+      "package": "xclip",
+      "version": "0.13-r3",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://github.com/astrand/xclip"
+    },
+    {
+      "path": "/usr/bin/xdotool",
+      "package": "xdotool",
+      "version": "4.20260303.1-r0",
+      "spdx": "BSD-3-Clause",
+      "source": "https://github.com/jordansissel/xdotool"
+    },
+    {
+      "path": "/usr/bin/xrandr",
+      "package": "xrandr",
+      "version": "1.5.4-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org/wiki/"
+    },
+    {
+      "path": "/usr/bin/xsetroot",
+      "package": "xsetroot",
+      "version": "1.1.3-r1",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/libexec/Xorg",
+      "package": "xorg-server",
+      "version": "21.1.26-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org/wiki"
+    },
+    {
+      "path": "/usr/lib/xorg/modules/drivers/modesetting_drv.so",
+      "package": "xorg-server",
+      "version": "21.1.26-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org/wiki"
+    },
+    {
+      "path": "/bin/udevadm",
+      "package": "eudev",
+      "version": "3.2.14-r6",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://github.com/eudev-project/eudev"
+    },
+    {
+      "path": "/usr/bin/xkbcomp",
+      "package": "xkbcomp",
+      "version": "1.5.0-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org"
+    },
+    {
+      "path": "/usr/lib/libblkid.so.1.1.0",
+      "package": "libblkid",
+      "version": "2.42.3-r1",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://git.kernel.org/cgit/utils/util-linux/util-linux.git"
+    },
+    {
+      "path": "/usr/lib/libdrm.so.2.134.0",
+      "package": "libdrm",
+      "version": "2.4.134-r0",
+      "spdx": "MIT",
+      "source": "https://gitlab.freedesktop.org/mesa/drm"
+    },
+    {
+      "path": "/usr/lib/libevdev.so.2.3.0",
+      "package": "libevdev",
+      "version": "1.13.6-r0",
+      "spdx": "MIT",
+      "source": "https://www.freedesktop.org/wiki/Software/libevdev"
+    },
+    {
+      "path": "/usr/lib/libinput.so.10.13.0",
+      "package": "libinput-libs",
+      "version": "1.31.3-r0",
+      "spdx": "MIT",
+      "source": "https://www.freedesktop.org/wiki/Software/libinput"
+    },
+    {
+      "path": "/usr/lib/libkmod.so.2.5.1",
+      "package": "kmod-libs",
+      "version": "34.2-r1",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "http://git.kernel.org/?p=utils/kernel/kmod/kmod.git;a=summary"
+    },
+    {
+      "path": "/usr/lib/libpciaccess.so.0.11.1",
+      "package": "libpciaccess",
+      "version": "0.19-r0",
+      "spdx": "X11",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libudev.so.1.6.3",
+      "package": "eudev-libs",
+      "version": "3.2.14-r6",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://github.com/eudev-project/eudev"
+    },
+    {
+      "path": "/usr/lib/libXfont2.so.2.0.0",
+      "package": "libxfont2",
+      "version": "2.0.10-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org"
+    },
+    {
+      "path": "/usr/lib/libxcvt.so.0.1.3",
+      "package": "libxcvt",
+      "version": "0.1.3-r0",
+      "spdx": "custom",
+      "source": "https://gitlab.freedesktop.org/xorg/lib/libxcvt"
+    },
+    {
+      "path": "/usr/lib/libxkbcommon.so.0.13.1",
+      "package": "libxkbcommon",
+      "version": "1.13.1-r0",
+      "spdx": "MIT AND MIT-open-group AND HPND AND HPND-sell-variant AND LicenseRef-digital-equipment-corporation",
+      "source": "https://xkbcommon.org/"
+    },
+    {
+      "path": "/usr/lib/libxkbfile.so.1.0.2",
+      "package": "libxkbfile",
+      "version": "1.2.0-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/xorg/modules/extensions/libglx.so",
+      "package": "xorg-server",
+      "version": "21.1.26-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org/wiki"
+    },
+    {
+      "path": "/usr/lib/xorg/modules/input/libinput_drv.so",
+      "package": "xf86-input-libinput",
+      "version": "1.5.0-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org"
+    },
+    {
+      "path": "/usr/lib/xorg/modules/libglamoregl.so",
+      "package": "xorg-server",
+      "version": "21.1.26-r0",
+      "spdx": "MIT",
+      "source": "https://www.x.org/wiki"
+    },
+    {
+      "path": "/usr/lib/libgdk-3.so.0.2420.32",
+      "package": "gtk+3.0",
+      "version": "3.24.52-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://www.gtk.org/"
+    },
+    {
+      "path": "/usr/lib/libgdk_pixbuf-2.0.so.0.4400.7",
+      "package": "gdk-pixbuf",
+      "version": "2.44.7-r1",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/gdk-pixbuf"
+    },
+    {
+      "path": "/usr/lib/libobrender.so.32.0.0",
+      "package": "openbox-libs",
+      "version": "3.6.1-r8",
+      "spdx": "GPL-2.0-or-later",
+      "source": "http://openbox.org"
+    },
+    {
+      "path": "/usr/lib/libobt.so.2.0.2",
+      "package": "openbox-libs",
+      "version": "3.6.1-r8",
+      "spdx": "GPL-2.0-or-later",
+      "source": "http://openbox.org"
+    },
+    {
+      "path": "/usr/lib/libpangocairo-1.0.so.0.5701.0",
+      "package": "pango",
+      "version": "1.57.1-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://www.pango.org/"
+    },
+    {
+      "path": "/usr/lib/libXext.so.6.4.0",
+      "package": "libxext",
+      "version": "1.3.7-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libXcomposite.so.1.0.0",
+      "package": "libxcomposite",
+      "version": "0.4.7-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libXrandr.so.2.2.0",
+      "package": "libxrandr",
+      "version": "1.5.5-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libXrender.so.1.3.0",
+      "package": "libxrender",
+      "version": "0.9.13-r0",
+      "spdx": "MIT",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/bin/kgx",
+      "package": "gnome-console",
+      "version": "50.0-r0",
+      "spdx": "GPL-3.0-only",
+      "source": "https://gitlab.gnome.org/GNOME/console"
+    },
+    {
+      "path": "/usr/bin/python3.14",
+      "package": "python3",
+      "version": "3.14.10-r2",
+      "spdx": "PSF-2.0",
+      "source": "https://www.python.org/"
+    },
+    {
+      "path": "/usr/lib/libpython3.14.so.1.0",
+      "package": "python3",
+      "version": "3.14.10-r2",
+      "spdx": "PSF-2.0",
+      "source": "https://www.python.org/"
+    },
+    {
+      "path": "/usr/lib/python3.14/site-packages/gi/_gi.cpython-314-aarch64-linux-musl.so",
+      "package": "py3-gobject3",
+      "version": "3.56.3-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://pygobject.gnome.org"
+    },
+    {
+      "path": "/usr/lib/python3.14/site-packages/gi/_gi_cairo.cpython-314-aarch64-linux-musl.so",
+      "package": "py3-gobject3",
+      "version": "3.56.3-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://pygobject.gnome.org"
+    },
+    {
+      "path": "/usr/lib/python3.14/site-packages/cairo/_cairo.cpython-314-aarch64-linux-musl.so",
+      "package": "py3-cairo",
+      "version": "1.28.0-r1",
+      "spdx": "LGPL-2.0-or-later",
+      "source": "http://cairographics.org/pycairo/"
+    },
+    {
+      "path": "/usr/lib/libadwaita-1.so.0",
+      "package": "libadwaita",
+      "version": "1.9.2-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/libadwaita"
+    },
+    {
+      "path": "/usr/lib/libgio-2.0.so.0.8800.4",
+      "package": "glib",
+      "version": "2.88.4-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://developer.gnome.org/glib/"
+    },
+    {
+      "path": "/usr/lib/libglib-2.0.so.0.8800.4",
+      "package": "glib",
+      "version": "2.88.4-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://developer.gnome.org/glib/"
+    },
+    {
+      "path": "/usr/lib/libgobject-2.0.so.0.8800.4",
+      "package": "glib",
+      "version": "2.88.4-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://developer.gnome.org/glib/"
+    },
+    {
+      "path": "/usr/lib/libgtk-3.so.0.2420.32",
+      "package": "gtk+3.0",
+      "version": "3.24.52-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://www.gtk.org/"
+    },
+    {
+      "path": "/usr/lib/libgtk-4.so.1.2200.4",
+      "package": "gtk4.0",
+      "version": "4.22.4-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://www.gtk.org/"
+    },
+    {
+      "path": "/usr/lib/libvte-2.91-gtk4.so.0",
+      "package": "vte3-gtk4",
+      "version": "0.84.0-r2",
+      "spdx": "LGPL-2.0-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/vte"
+    },
+    {
+      "path": "/usr/local/bin/dsh-file-preview",
+      "package": "dsh-file-preview",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/file-preview.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-console",
+      "package": "dsh-console",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/console.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-launch-frame",
+      "package": "dsh-launch-frame",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/launch-frame.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-x11-state",
+      "package": "dsh-x11-state",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/x11-state.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-app-run",
+      "package": "dsh-app-run",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/app-run.c"
+    },
+    {
+      "path": "/usr/lib/libcmark.so.0.31.2",
+      "package": "libcmark",
+      "version": "0.31.2-r0",
+      "spdx": "BSD-2-Clause",
+      "source": "https://github.com/commonmark/cmark"
+    },
+    {
+      "path": "/usr/lib/libgtksourceview-5.so.0.0.0",
+      "package": "gtksourceview5",
+      "version": "5.20.0-r0",
+      "spdx": "GPL-2.0-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/gtksourceview/-/tree/gtksourceview-5-16"
+    },
+    {
+      "path": "/usr/lib/libpcre2-8.so.0.16.1",
+      "package": "pcre2",
+      "version": "10.49-r0",
+      "spdx": "BSD-3-Clause",
+      "source": "https://pcre.org/"
+    },
+    {
+      "path": "/usr/lib/libxml2.so.2.13.9",
+      "package": "libxml2",
+      "version": "2.13.9-r5",
+      "spdx": "MIT",
+      "source": "https://gitlab.gnome.org/GNOME/libxml2"
+    },
+    {
+      "path": "/usr/lib/libglycin-2.so.0",
+      "package": "libglycin",
+      "version": "2.1.5-r0",
+      "spdx": "MPL-2.0 OR LGPL-2.0-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/glycin"
+    },
+    {
+      "path": "/usr/lib/librsvg-2.so.2.62.3",
+      "package": "librsvg",
+      "version": "2.62.3-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/librsvg"
+    },
+    {
+      "path": "/usr/lib/libtiff.so.6.3.0",
+      "package": "tiff",
+      "version": "4.7.2-r0",
+      "spdx": "libtiff",
+      "source": "https://gitlab.com/libtiff/libtiff"
+    },
+    {
+      "path": "/usr/libexec/glycin-loaders/2+/glycin-image-rs",
+      "package": "glycin-image-rs",
+      "version": "2.1.5-r0",
+      "spdx": "MPL-2.0 OR LGPL-2.0-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/glycin"
+    },
+    {
+      "path": "/usr/libexec/glycin-loaders/2+/glycin-svg",
+      "package": "glycin-svg",
+      "version": "2.1.5-r0",
+      "spdx": "MPL-2.0 OR LGPL-2.0-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/glycin"
+    },
+    {
+      "path": "/lib/ld-musl-aarch64.so.1",
+      "package": "musl",
+      "version": "1.2.6-r3",
+      "spdx": "MIT",
+      "source": "https://musl.libc.org/"
+    },
+    {
+      "path": "/usr/lib/libX11.so.6.4.0",
+      "package": "libx11",
+      "version": "1.8.14-r0",
+      "spdx": "X11",
+      "source": "https://xorg.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libcairo.so.2.11804.4",
+      "package": "cairo",
+      "version": "1.18.4-r1",
+      "spdx": "LGPL-2.1-or-later OR MPL-1.1",
+      "source": "https://cairographics.org/"
+    },
+    {
+      "path": "/usr/lib/libfreetype.so.6.20.6",
+      "package": "freetype",
+      "version": "2.14.3-r0",
+      "spdx": "FTL OR GPL-2.0-or-later",
+      "source": "https://www.freetype.org/"
+    },
+    {
+      "path": "/usr/lib/libharfbuzz.so.0.61321.0",
+      "package": "harfbuzz",
+      "version": "13.2.1-r0",
+      "spdx": "MIT",
+      "source": "https://harfbuzz.github.io/"
+    },
+    {
+      "path": "/usr/lib/libpango-1.0.so.0.5701.0",
+      "package": "pango",
+      "version": "1.57.1-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://www.pango.org/"
+    },
+    {
+      "path": "/usr/lib/libpixman-1.so.0.46.4",
+      "package": "pixman",
+      "version": "0.46.4-r0",
+      "spdx": "MIT",
+      "source": "https://gitlab.freedesktop.org/pixman"
+    },
+    {
+      "path": "/usr/lib/libpng16.so.16.59.0",
+      "package": "libpng",
+      "version": "1.6.59-r0",
+      "spdx": "Libpng",
+      "source": "http://www.libpng.org"
+    },
+    {
+      "path": "/usr/lib/libz.so.1.4",
+      "package": "zlib",
+      "version": "1.4-r0",
+      "spdx": "Zlib",
+      "source": "https://zlib.net/"
+    },
+    {
+      "path": "/usr/lib/libbrotlidec.so.1.2.1",
+      "package": "brotli-libs",
+      "version": "1.2.1-r0",
+      "spdx": "MIT",
+      "source": "https://github.com/google/brotli"
+    },
+    {
+      "path": "/usr/lib/libfontconfig.so.1.16.1",
+      "package": "fontconfig",
+      "version": "2.17.1-r1",
+      "spdx": "MIT",
+      "source": "https://www.freedesktop.org/wiki/Software/fontconfig"
+    },
+    {
+      "path": "/usr/lib/libjpeg.so.8.3.2",
+      "package": "libjpeg-turbo",
+      "version": "3.1.3-r0",
+      "spdx": "BSD-3-Clause AND IJG AND Zlib",
+      "source": "https://libjpeg-turbo.org/"
+    },
+    {
+      "path": "/usr/lib/libwebp.so.7.2.0",
+      "package": "libwebp",
+      "version": "1.6.0-r0",
+      "spdx": "BSD-3-Clause",
+      "source": "https://developers.google.com/speed/webp"
+    },
+    {
+      "path": "/usr/lib/libxcb.so.1.1.0",
+      "package": "libxcb",
+      "version": "1.17.0-r2",
+      "spdx": "MIT",
+      "source": "https://xcb.freedesktop.org/"
+    },
+    {
+      "path": "/usr/lib/libxcb-res.so.0.0.0",
+      "package": "libxcb",
+      "version": "1.17.0-r2",
+      "spdx": "MIT",
+      "source": "https://xcb.freedesktop.org/"
+    },
+    {
+      "path": "/usr/local/lib/libdsh-gpu-image.so.1",
+      "package": "dsh-gpu-image",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/gpu-image.c"
+    },
+    {
+      "path": "/usr/local/lib/libdsh-ui.so.1",
+      "package": "dsh-ui",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/ui.c"
+    },
+    {
+      "path": "/usr/local/lib/libdsh-host.so.1",
+      "package": "dsh-host",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/host-client.c"
+    },
+    {
+      "path": "/usr/local/lib/libdsh-media.so.1",
+      "package": "dsh-media",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/host-media.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-player",
+      "package": "dsh-player",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/media-player.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-desktop",
+      "package": "dsh-desktop",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/desktop.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-components",
+      "package": "dsh-components",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/components-demo.c"
+    },
+    {
+      "path": "/usr/local/bin/dsh-files",
+      "package": "dsh-files",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/files-native.c"
+    },
+    {
+      "path": "/usr/lib/libjson-glib-1.0.so.0.1000.8",
+      "package": "json-glib",
+      "version": "1.10.8-r0",
+      "spdx": "LGPL-2.1-or-later",
+      "source": "https://gitlab.gnome.org/GNOME/json-glib"
+    },
+    {
+      "path": "/usr/local/bin/dsh-gtk-app",
+      "package": "dsh-gtk-app",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/gtk-app.c"
+    },
+    {
+      "path": "/usr/local/lib/dsh-sandbox/gtk-apps/components.so",
+      "package": "dsh-components",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/components-demo.c"
+    },
+    {
+      "path": "/usr/local/lib/dsh-sandbox/gtk-apps/preview.so",
+      "package": "dsh-file-preview",
+      "version": "1",
+      "spdx": "GPL-2.0-or-later",
+      "source": "sandbox/guest/file-preview.c"
+    }
+  ]
+}
