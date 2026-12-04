@@ -1,0 +1,60 @@
+{
+  "abi": {
+    "fingerprint": "0x3d09b8eeee7ea3c2",
+    "version": 29
+  },
+  "directory_name": "mainline-6.18-arm64-4k-20261124-6.18.60-local",
+  "elf_role": "darwin-uml",
+  "family": "mainline-6.18",
+  "inventory": [
+    {
+      "format": "utf8-text",
+      "path": "kernel/System.map",
+      "role": "kernel-symbol-map",
+      "size": 4594906
+    },
+    {
+      "format": "kconfig",
+      "path": "kernel/config",
+      "role": "kernel-config",
+      "size": 91924
+    },
+    {
+      "format": "utf8-text",
+      "path": "kernel/kernel.release",
+      "role": "kernel-release",
+      "size": 22
+    },
+    {
+      "format": "utf8-text",
+      "path": "kernel/modules.builtin",
+      "role": "built-in-module-list",
+      "size": 9019
+    },
+    {
+      "format": "binary-records",
+      "path": "kernel/modules.builtin.modinfo",
+      "role": "built-in-module-metadata",
+      "size": 77864
+    },
+    {
+      "format": "elf64-aarch64-et-dyn",
+      "path": "kernel/vmlinux",
+      "role": "kernel-elf",
+      "size": 36564992
+    }
+  ],
+  "page_size": 4096,
+  "published_at_utc": "2026-11-24T01:39:35Z",
+  "release": "6.18.60-gb7858b45b947",
+  "release_id": "20261124-6.18.60-local",
+  "schema_version": 3,
+  "slice": "arm64",
+  "source": {
+    "base_commit": "f45ed76d6791cf72ff1265ee93511175bbbc2f18",
+    "base_tree": "9231c4adacfb0401b6383f598da2eecf873c6f8f",
+    "branch": "linux-6.18.y",
+    "final_tree": "ee913342fecf9f7f9836b616f5c605a036da0098",
+    "repository": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+  }
+}
