@@ -1,0 +1,261 @@
+diff --git a/darwin/platform/apple/os_address_space.hpp b/darwin/platform/apple/os_address_space.hpp
+index 2bb7cf3..8cd30f7 100644
+--- a/darwin/platform/apple/os_address_space.hpp
++++ b/darwin/platform/apple/os_address_space.hpp
+@@ -6,6 +6,7 @@
+ #include <algorithm>
+ #include <cstdint>
+ #include <optional>
++#include <unistd.h>
+ 
+ namespace uml::platform {
+ 
+@@ -15,29 +16,35 @@ struct AddressRange final {
+ 	std::uint64_t end;
+ };
+ 
+-/* The widest run of address space from `floor` up to `ceiling` that no mapped
+- * range holds. `next_range(address)` answers the first mapped range that ends
+- * after `address`, in the order of address, or nothing where none lies at or
+- * above it; a range may begin before `address`. Zero where every byte is
+- * mapped. */
+-template<class NextRange>
+-[[nodiscard]] constexpr std::uint64_t largest_free_run(std::uint64_t floor,
+-	std::uint64_t ceiling, NextRange &&next_range) noexcept
++/* Visit the gaps in address order until the visitor returns false.
++ * next_range supplies the first mapped range ending after the cursor. */
++template<class NextRange, class Visit>
++constexpr void visit_free_address_runs(std::uint64_t floor,
++	std::uint64_t ceiling, NextRange &&next_range, Visit &&visit) noexcept
+ {
+ 	std::uint64_t cursor = floor;
+-	std::uint64_t widest = 0;
+ 	while (cursor < ceiling) {
+ 		const std::optional<AddressRange> range = next_range(cursor);
+-		if (!range || range->begin >= ceiling) {
+-			widest = std::max(widest, ceiling - cursor);
+-			break;
+-		}
+-		if (range->end <= cursor)
+-			break;
+-		if (range->begin > cursor)
+-			widest = std::max(widest, range->begin - cursor);
++		if (range && range->end <= cursor)
++			return;
++		const auto end = range ? std::min(ceiling, range->begin) : ceiling;
++		if (end > cursor && !visit(AddressRange{cursor, end}))
++			return;
++		if (!range || end == ceiling)
++			return;
+ 		cursor = range->end;
+ 	}
++}
++
++template<class NextRange>
++[[nodiscard]] constexpr std::uint64_t largest_free_run(std::uint64_t floor,
++	std::uint64_t ceiling, NextRange &&next_range) noexcept
++{
++	std::uint64_t widest = 0;
++	visit_free_address_runs(floor, ceiling, next_range, [&](AddressRange gap) {
++		widest = std::max(widest, gap.end - gap.begin);
++		return true;
++	});
+ 	return widest;
+ }
+ 
+@@ -60,14 +67,12 @@ inline constexpr std::uint64_t unlimited_address_space_bytes =
+ 	return max_address != 0 && max_address < unlimited_address_space_bytes;
+ }
+ 
+-/* The widest run of address space from `floor` up to `ceiling` that no range
+- * of this process's own map holds, walked with vm_region. Nothing where the
+- * system does not answer. Nothing is reserved or changed. */
+-[[nodiscard]] inline std::optional<std::uint64_t> os_largest_free_address_run(
+-	std::uint64_t floor, std::uint64_t ceiling) noexcept
++template<class Visit>
++[[nodiscard]] inline bool os_visit_free_address_runs(std::uint64_t floor,
++	std::uint64_t ceiling, Visit &&visit) noexcept
+ {
+ 	bool answered = true;
+-	const auto widest = largest_free_run(floor, ceiling,
++	visit_free_address_runs(floor, ceiling,
+ 		[&answered](std::uint64_t address) -> std::optional<AddressRange> {
+ 			vm_address_t region = static_cast<vm_address_t>(address);
+ 			vm_size_t size = 0;
+@@ -88,12 +93,52 @@ inline constexpr std::uint64_t unlimited_address_space_bytes =
+ 				return std::nullopt;
+ 			}
+ 			return AddressRange{region, std::uint64_t{region} + size};
++		}, [&](AddressRange gap) {
++			return answered && visit(gap);
+ 		});
+-	if (!answered)
++	return answered;
++}
++
++/* Inspect this process's mappings without reserving any address space. */
++[[nodiscard]] inline std::optional<std::uint64_t> os_largest_free_address_run(
++	std::uint64_t floor, std::uint64_t ceiling) noexcept
++{
++	std::uint64_t widest = 0;
++	if (!os_visit_free_address_runs(floor, ceiling, [&](AddressRange gap) {
++			widest = std::max(widest, gap.end - gap.begin);
++			return true;
++		}))
+ 		return std::nullopt;
+ 	return widest;
+ }
+ 
++/* Hold a host-page-aligned gap without replacing a mapping made by another
++ * thread between the region query and reservation. */
++[[nodiscard]] inline std::optional<std::uint64_t> os_reserve_free_address_run(
++	std::uint64_t floor, std::uint64_t ceiling, std::uint64_t length) noexcept
++{
++	const auto page_mask = static_cast<std::uint64_t>(getpagesize()) - 1;
++	if (length == 0 || (length & page_mask) != 0)
++		return std::nullopt;
++	std::optional<std::uint64_t> reserved;
++	if (!os_visit_free_address_runs(floor, ceiling, [&](AddressRange gap) {
++			const auto begin = (gap.begin + page_mask) & ~page_mask;
++			if (begin < gap.begin || begin >= gap.end ||
++			    length > gap.end - begin)
++				return true;
++			vm_address_t address = static_cast<vm_address_t>(begin);
++			const auto result = vm_map(mach_task_self(), &address, length, 0,
++				VM_FLAGS_FIXED, MACH_PORT_NULL, 0, FALSE, VM_PROT_NONE,
++				VM_PROT_DEFAULT, VM_INHERIT_DEFAULT);
++			if (result != KERN_SUCCESS)
++				return true;
++			reserved = address;
++			return false;
++		}))
++		return std::nullopt;
++	return reserved;
++}
++
+ /* The highest address this process may map (task_vm_info's max_address), or
+  * zero where the system does not answer. */
+ [[nodiscard]] inline std::uint64_t os_max_address() noexcept
+@@ -110,8 +155,7 @@ inline constexpr std::uint64_t unlimited_address_space_bytes =
+ /* What the system gives this process, where the system limits it
+  * (address_space_is_limited): the widest run of address space it has free from
+  * `floor` up to the highest address it may map, which is the largest
+- * reservation a native kernel window can still be given there, since
+- * mmap(NULL, n) succeeds for the n that fit in some run. The system sets that
++ * reservation a native kernel window may be given there. The system sets that
+  * highest address by the process's signing, so the figure is a fact of the
+  * process, not a constant of the device. Zero is a measurement: the process has
+  * not the room for the smallest guest's window. Nothing where the system does
+diff --git a/darwin/runtime/native_kernel_layout.cpp b/darwin/runtime/native_kernel_layout.cpp
+index e948098..9f349c7 100644
+--- a/darwin/runtime/native_kernel_layout.cpp
++++ b/darwin/runtime/native_kernel_layout.cpp
+@@ -315,58 +315,62 @@ NativeKernelLayout reserve_native_kernel_window(
+ 		return {};
+ 	const std::size_t length = static_cast<std::size_t>(
+ 		geometry.window_end - geometry.window_start);
+-	/* Reserve the window before the guest is brought up so nothing else can
+-	 * take part of it. The address the geometry names is tried first, so a
+-	 * host that still offers it keeps the established layout. iOS 27 does
+-	 * not: an app's usable virtual range moved, no hint inside the
+-	 * compile-time envelope is honoured any more, and the kernel image would
+-	 * be placed outside the window. Such a host is asked where a window of
+-	 * this size fits instead of being told. A macOS kernel is built for its
+-	 * address and gets no other.
+-	 *
+-	 * Nothing inside the window is released while it lives, not even for
+-	 * the kernel image: Darwin prefers a freshly freed range for its next
+-	 * unhinted allocation, and a host allocation that landed there would be
+-	 * replaced by the next MAP_FIXED guest mapping without either side being
+-	 * told. The loader and guest RAM map over the reservation in place.
+-	 */
++	/* The iOS geometry uses guest pages, while mmap rounds to host pages.
++	 * Moving the preferred base down preserves room for the rounded mapping.
++	 * macOS uses an exact link address. */
+ 	const std::size_t reservation = host_reservation_length(length);
+-	const char *attempt = "address_hint";
+-	void *reserved = mmap(reinterpret_cast<void *>(geometry.window_start),
+-		reservation, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1,
+-		0);
+-	if (reserved != MAP_FAILED &&
+-	    reinterpret_cast<std::uintptr_t>(reserved) != geometry.window_start) {
+-		munmap(reserved, reservation);
+-		if (placement == WindowPlacement::exact) {
+-			std::fputs("UML: kernel window rejected: required address hint was ignored\n",
+-				stderr);
+-			return {};
+-		}
+-		attempt = "system_chosen_address";
+-		reserved = mmap(nullptr, reservation, PROT_NONE,
+-			MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
++	const auto host_page_mask = static_cast<std::uintptr_t>(getpagesize()) - 1;
++	const auto preferred = placement == WindowPlacement::anywhere ?
++		geometry.window_start & ~host_page_mask : geometry.window_start;
++	constexpr auto floor = DARWIN_UML_NATIVE_LINK_ADDRESS;
++	const auto suitable = [host_page_mask](std::uintptr_t base) {
++		return base >= floor && (base & host_page_mask) == 0;
++	};
++	constexpr int flags = MAP_PRIVATE | MAP_ANON | MAP_NORESERVE;
++	void *mapping = mmap(reinterpret_cast<void *>(preferred),
++		reservation, PROT_NONE, flags, -1, 0);
++	if (mapping != MAP_FAILED) {
++		const auto base = reinterpret_cast<std::uintptr_t>(mapping);
++		if (suitable(base) &&
++		    (placement == WindowPlacement::anywhere || base == preferred))
++			return reserved_layout(base, length);
++		munmap(mapping, reservation);
+ 	}
+-	if (reserved == MAP_FAILED) {
+-		const int error = errno;
+-		std::fprintf(stderr,
+-			"UML: kernel window mmap failed: attempt=%s errno=%d process_va_limit_mib=%llu\n",
+-			attempt, error, static_cast<unsigned long long>(
+-				::uml::platform::os_max_address() >> 20));
++	if (placement == WindowPlacement::exact) {
++		std::fputs("UML: kernel window rejected: required address unavailable\n",
++			stderr);
+ 		return {};
+ 	}
+-	const auto base = reinterpret_cast<std::uintptr_t>(reserved);
+-	const bool aligned = (base & (DARWIN_UML_GUEST_PAGE_SIZE - 1U)) == 0U;
+-	const bool above_floor = base >= DARWIN_UML_NATIVE_LINK_ADDRESS;
+-	if (!aligned || !above_floor) {
+-		munmap(reserved, reservation);
++
++	mapping = mmap(nullptr, reservation, PROT_NONE, flags, -1, 0);
++	const int mapping_error = mapping == MAP_FAILED ? errno : 0;
++	const auto base = reinterpret_cast<std::uintptr_t>(mapping);
++	if (mapping != MAP_FAILED && suitable(base))
++		return reserved_layout(base, length);
++	const auto max_address = ::uml::platform::os_max_address();
++	if (mapping == MAP_FAILED) {
++		std::fprintf(stderr,
++			"UML: kernel window mmap failed: attempt=system_chosen_address errno=%d process_va_limit_mib=%llu\n",
++			mapping_error, static_cast<unsigned long long>(max_address >> 20));
++	} else {
++		munmap(mapping, reservation);
++		std::fprintf(stderr,
++			"UML: kernel window mapping rejected: attempt=system_chosen_address aligned=%d above_floor=%d process_va_limit_mib=%llu\n",
++			(base & host_page_mask) == 0, base >= floor,
++			static_cast<unsigned long long>(max_address >> 20));
++	}
++
++	/* On restricted address maps an unhinted mmap may pick a gap below the
++	 * kernel's link address even when there is room above it. Reserve a gap
++	 * directly from the process map and keep it held for the kernel loader. */
++	if (const auto chosen = ::uml::platform::os_reserve_free_address_run(
++		    floor, max_address, reservation)) {
+ 		std::fprintf(stderr,
+-			"UML: kernel window mapping rejected: attempt=%s aligned=%d above_floor=%d process_va_limit_mib=%llu\n",
+-			attempt, aligned, above_floor, static_cast<unsigned long long>(
+-				::uml::platform::os_max_address() >> 20));
+-		return {};
++			"UML: kernel window placed: attempt=free_address_range process_va_limit_mib=%llu\n",
++			static_cast<unsigned long long>(max_address >> 20));
++		return reserved_layout(*chosen, length);
+ 	}
+-	return reserved_layout(base, length);
++	return {};
+ }
+ 
+ NativeKernelLayoutScope::NativeKernelLayoutScope(
