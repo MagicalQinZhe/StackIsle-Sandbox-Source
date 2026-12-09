@@ -1,0 +1,28 @@
+--- a/src/kgx-window.ui
++++ b/src/kgx-window.ui
+@@ -77,10 +77,8 @@
+         <signal name="create-tab" handler="create_tab_cb" swapped="yes" />
+         <property name="child">
+           <object class="KgxFullscreenBox">
+-            <property name="fullscreen" bind-source="KgxWindow" bind-property="fullscreened"
+-              bind-flags="sync-create" />
+-            <property name="autohide" bind-source="primary_menu_popover" bind-property="visible"
+-              bind-flags="invert-boolean" />
++            <!-- The mobile window manager fills the display. Keep the toolbar in the layout. -->
++            <property name="autohide">False</property>
+             <property name="content">
+               <object class="GtkStack">
+                 <binding name="visible-child-name">
+@@ -156,9 +154,9 @@
+                       bind-flags="sync-create" />
+                     <property name="can-focus">0</property>
+                     <property name="receives-default">0</property>
+-                    <property name="icon-name">view-restore-symbolic</property>
+-                    <property name="tooltip-text" translatable="yes">Leave Fullscreen</property>
+-                    <property name="action-name">win.unfullscreen</property>
++                    <property name="icon-name">window-close-symbolic</property>
++                    <property name="tooltip-text" translatable="yes">Close</property>
++                    <property name="action-name">window.close</property>
+                   </object>
+                 </child>
+                 <child type="end">

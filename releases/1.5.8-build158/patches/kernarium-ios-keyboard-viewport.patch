@@ -1,0 +1,53 @@
+diff --git a/darwin/device/gpu/native_display_ios.mm b/darwin/device/gpu/native_display_ios.mm
+index 1c3760ce24e2b7d4fb9119763c7ff8b1ebb12661..adfbcb78dcaa0298561afb7bbe460e109c0aa92c 100644
+--- a/darwin/device/gpu/native_display_ios.mm
++++ b/darwin/device/gpu/native_display_ios.mm
+@@ -18,6 +18,7 @@
+ #include <stdexcept>
+ #include <utility>
+ #include <cstdio>
++#include <cstring>
+ #include <cstdlib>
+ 
+ namespace uml::gpu {
+@@ -183,6 +184,9 @@ void modeRefreshRateNoted(std::uint32_t rate) noexcept override
+     id<MTKViewDelegate> delegate;
+     id resizeWillBeginObserver;
+     id resizeDidEndObserver;
++    // The embedding app advertises its viewport separately from its drawable.
++    // Written and read on the main thread.
++    bool explicitViewportSizing = false;
+     id presentationChangedObserver;
+     id sceneDisconnectObserver;
+     id sceneActivateObserver;
+@@ -258,7 +262,8 @@ - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size
+     (void)view;
+     if (auto state = _state.lock()) {
+         state->presentation.drawableSizeChanged();
+-        state->scheduleResize(size);
++        if (!state->explicitViewportSizing)
++            state->scheduleResize(size);
+     }
+ }
+ 
+@@ -322,9 +327,17 @@ - (void)drawInMTKView:(MTKView*)view
+             addObserverForName:resizeDidEndNotification
+                         object:metalView
+                          queue:NSOperationQueue.mainQueue
+-                    usingBlock:^(NSNotification*) {
+-                        if (auto locked = weak.lock())
+-                            locked->commitResize(metalView.drawableSize);
++                    usingBlock:^(NSNotification* notification) {
++                        if (auto locked = weak.lock()) {
++                            id value = notification.userInfo[@"viewportSize"];
++                            if ([value isKindOfClass:NSValue.class] &&
++                                std::strcmp([value objCType], @encode(CGSize)) == 0) {
++                                locked->explicitViewportSizing = true;
++                                locked->commitResize([value CGSizeValue]);
++                            } else if (!locked->explicitViewportSizing) {
++                                locked->commitResize(metalView.drawableSize);
++                            }
++                        }
+                     }];
+         state->presentationChangedObserver = [center
+             addObserverForName:presentationChangedNotification

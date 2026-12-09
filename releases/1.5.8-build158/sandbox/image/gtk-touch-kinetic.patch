@@ -1,0 +1,23 @@
+--- a/gtk/gtkscrolledwindow.c
++++ b/gtk/gtkscrolledwindow.c
+@@ -1286,7 +1286,11 @@
+   GdkEvent *event;
+   GtkWidget *target;
+ 
+-  if (priv->prev_x != x || priv->prev_y != y)
++  event = gtk_event_controller_get_current_event (controller);
++  /* GDK synthesizes untimestamped motion to refresh pointer focus after a
++   * touch release. Preserve the kinetic scroll started by that touch. */
++  if (gdk_event_get_time (event) != GDK_CURRENT_TIME &&
++      (priv->prev_x != x || priv->prev_y != y))
+     {
+       gtk_scrolled_window_decelerate (sw, 0, 0);
+       priv->prev_x = x;
+@@ -1301,7 +1305,6 @@
+ 
+   target = gtk_event_controller_get_target (controller);
+   state = gtk_event_controller_get_current_event_state (controller);
+-  event = gtk_event_controller_get_current_event (controller);
+ 
+   source_device = gdk_event_get_device (event);
+   input_source = gdk_device_get_source (source_device);

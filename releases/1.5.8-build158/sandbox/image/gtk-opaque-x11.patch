@@ -1,0 +1,92 @@
+--- a/gdk/gdkdisplay.c
++++ b/gdk/gdkdisplay.c
+@@ -44,6 +44,9 @@
+ 
+ #ifdef HAVE_EGL
+ #include <epoxy/egl.h>
++#ifdef GDK_WINDOWING_X11
++#include <X11/Xlib.h>
++#endif
+ #endif
+ 
+ #ifdef HAVE_SYS_SYSMACROS_H
+@@ -1685,6 +1688,7 @@
+ static EGLConfig
+ gdk_display_create_egl_config (GdkDisplay               *self,
+                                GdkEGLConfigCreateFlags   flags,
++                               EGLint                    window_visual,
+                                GError                  **error)
+ {
+   GdkDisplayPrivate *priv = gdk_display_get_instance_private (self);
+@@ -1710,7 +1714,7 @@
+   attrs[i++] = EGL_BLUE_SIZE;
+   attrs[i++] = (flags & GDK_EGL_CONFIG_HDR) ? 9 : 8;
+   attrs[i++] = EGL_ALPHA_SIZE;
+-  attrs[i++] = 8;
++  attrs[i++] = window_visual ? 0 : 8;
+ 
+   if (flags & GDK_EGL_CONFIG_HDR &&
+       self->have_egl_pixel_format_float)
+@@ -1743,7 +1747,21 @@
+ 
+   for (i = 0; i < count; i++)
+     {
+-      guint score = GDK_DISPLAY_GET_CLASS (self)->rate_egl_config (self, priv->egl_display, configs[i]);
++      guint score;
++
++      if (window_visual)
++        {
++          EGLint visual;
++
++          if (!eglGetConfigAttrib (priv->egl_display, configs[i], EGL_NATIVE_VISUAL_ID, &visual) ||
++              visual != window_visual)
++            continue;
++          score = gdk_display_default_rate_egl_config (self, priv->egl_display, configs[i]);
++        }
++      else
++        {
++          score = GDK_DISPLAY_GET_CLASS (self)->rate_egl_config (self, priv->egl_display, configs[i]);
++        }
+ 
+       if (score < best_score)
+         {
+@@ -1908,9 +1926,24 @@
+       return FALSE;
+     }
+ 
+-  priv->egl_config = gdk_display_create_egl_config (self,
+-                                                    allow_any ? 0 : GDK_EGL_CONFIG_PERFECT,
+-                                                    error);
++#ifdef GDK_WINDOWING_X11
++  /* The opaque mobile desktop can present a root-format X11 window's
++   * existing framebuffer through DRI3. Other EGL platforms keep their
++   * normal visual selection. */
++  if (platform == EGL_PLATFORM_X11_KHR &&
++      g_strcmp0 (g_getenv ("DSH_GTK_X11_OPAQUE"), "1") == 0)
++    {
++      Display *xdisplay = native_display;
++      EGLint visual = XVisualIDFromVisual (DefaultVisual (xdisplay, DefaultScreen (xdisplay)));
++
++      priv->egl_config = gdk_display_create_egl_config (self, 0, visual, NULL);
++    }
++#endif
++  if (priv->egl_config == NULL)
++    priv->egl_config = gdk_display_create_egl_config (self,
++                                                      allow_any ? 0 : GDK_EGL_CONFIG_PERFECT,
++                                                      0,
++                                                      error);
+   if (priv->egl_config == NULL)
+     {
+       g_clear_pointer (&priv->egl_display, eglTerminate);
+@@ -1932,8 +1965,9 @@
+ 
+   if (self->have_egl_no_config_context)
+     priv->egl_config_high_depth = gdk_display_create_egl_config (self,
+-                                                          GDK_EGL_CONFIG_HDR,
+-                                                          error);
++                                                               GDK_EGL_CONFIG_HDR,
++                                                               0,
++                                                               error);
+   if (priv->egl_config_high_depth == NULL)
+     priv->egl_config_high_depth = priv->egl_config;
+ 

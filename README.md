@@ -1,5 +1,7 @@
 # StackIsle Sandbox source for 1.3.9 (139)
 
+[StackIsle 1.5.8 (158) sandbox source](releases/1.5.8-build158/)
+
 [StackIsle 1.4.6 (147) sandbox source](releases/1.4.6-build147/)
 
 本仓库提供栈屿 1.3.9（139）内置沙箱随包分发的 GPL、LGPL 及构建相关组件的源码、补丁和版本记录。许可证以原始文件、上游源码和 [许可证目录](licenses/) 为准。iOS 宿主的源码变更见 [StackIsle-Source](https://github.com/MagicalQinZhe/StackIsle-Source)。
