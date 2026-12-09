@@ -1,5 +1,7 @@
 # StackIsle Sandbox source for 1.3.9 (139)
 
+[StackIsle 1.6.0 (160) sandbox source](releases/1.6.0-build160/)
+
 [StackIsle 1.5.8 (158) sandbox source](releases/1.5.8-build158/)
 
 [StackIsle 1.4.6 (147) sandbox source](releases/1.4.6-build147/)
